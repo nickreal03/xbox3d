@@ -163,6 +163,13 @@ void b3RevoluteJoint_SetSpringDampingRatio( b3JointId jointId, float dampingRati
 	base->revoluteJoint.dampingRatio = dampingRatio;
 }
 
+void b3RevoluteJoint_SetMaxSpringTorque( b3JointId jointId, float torque )
+{
+	B3_ASSERT( b3IsValidFloat( torque ) && torque >= 0.0f );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
+	base->revoluteJoint.maxSpringTorque = torque;
+}
+
 float b3RevoluteJoint_GetSpringDampingRatio( b3JointId jointId )
 {
 	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
@@ -319,6 +326,11 @@ void b3PrepareRevoluteJoint( b3JointSim* base, b3StepContext* context )
 	}
 
 	joint->springSoftness = b3MakeSoft( joint->hertz, joint->dampingRatio, context->h );
+	if ( joint->maxSpringTorque > 0.0f ) // (a lowered cap must not re-apply the old impulse at warm start)
+	{
+		float maxImpulse = joint->maxSpringTorque * context->h;
+		joint->springImpulse = b3ClampFloat( joint->springImpulse, -maxImpulse, maxImpulse );
+	}
 
 	if ( context->enableWarmStarting == false )
 	{
@@ -433,6 +445,12 @@ void b3SolveRevoluteJoint( b3JointSim* base, b3StepContext* context, bool useBia
 			float impulseScale = joint->springSoftness.impulseScale;
 
 			float deltaImpulse = -massScale * joint->axialMass * ( axialCdot + bias ) - impulseScale * joint->springImpulse;
+			if ( joint->maxSpringTorque > 0.0f )
+			{
+				float maxImpulse = joint->maxSpringTorque * context->h;
+				float newImpulse = b3ClampFloat( joint->springImpulse + deltaImpulse, -maxImpulse, maxImpulse );
+				deltaImpulse = newImpulse - joint->springImpulse;
+			}
 			joint->springImpulse += deltaImpulse;
 
 			axialCdot += k * deltaImpulse;

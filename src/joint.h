@@ -182,6 +182,7 @@ typedef struct b3RevoluteJoint
 	float hertz;
 	float dampingRatio;
 	float maxMotorTorque;
+	float maxSpringTorque; // xLION R211: the implicit spring's torque cap (N m; 0: none) - a capped spring loses to a contact
 	float motorSpeed;
 	float targetAngle;
 	float lowerAngle;
@@ -215,6 +216,7 @@ typedef struct b3SphericalJoint
 	float hertz;
 	float dampingRatio;
 	float maxMotorTorque;
+	float maxSpringTorque; // xLION R211: the implicit spring's torque cap (N m; 0: none) - a capped spring loses to a contact
 	b3Vec3 motorVelocity;
 	float lowerTwistAngle;
 	float upperTwistAngle;

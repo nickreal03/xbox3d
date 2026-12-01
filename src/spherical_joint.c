@@ -190,6 +190,13 @@ void b3SphericalJoint_SetSpringDampingRatio( b3JointId jointId, float dampingRat
 	base->sphericalJoint.dampingRatio = dampingRatio;
 }
 
+void b3SphericalJoint_SetMaxSpringTorque( b3JointId jointId, float torque )
+{
+	B3_ASSERT( b3IsValidFloat( torque ) && torque >= 0.0f );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
+	base->sphericalJoint.maxSpringTorque = torque;
+}
+
 float b3SphericalJoint_GetSpringDampingRatio( b3JointId jointId )
 {
 	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
@@ -517,6 +524,14 @@ void b3PrepareSphericalJoint( b3JointSim* base, b3StepContext* context )
 	}
 
 	joint->springSoftness = b3MakeSoft( joint->hertz, joint->dampingRatio, context->h );
+	if ( joint->maxSpringTorque > 0.0f ) // (a lowered cap must not re-apply the old impulse at warm start)
+	{
+		float length = b3Length( joint->springImpulse ), maxImpulse = joint->maxSpringTorque * context->h;
+		if ( length > maxImpulse )
+		{
+			joint->springImpulse = b3MulSV( maxImpulse / length, joint->springImpulse );
+		}
+	}
 
 	if ( context->enableWarmStarting == false )
 	{
@@ -636,6 +651,16 @@ void b3SolveSphericalJoint( b3JointSim* base, b3StepContext* context, bool useBi
 
 			b3Vec3 impulse = b3MulSub( b3MulSV( -massScale, b3MulMV( joint->rotationMass, b3Add( cdot, bias ) ) ),
 									   impulseScale, joint->springImpulse );
+			if ( joint->maxSpringTorque > 0.0f )
+			{
+				b3Vec3 newImpulse = b3Add( joint->springImpulse, impulse );
+				float length = b3Length( newImpulse ), maxImpulse = joint->maxSpringTorque * context->h;
+				if ( length > maxImpulse )
+				{
+					newImpulse = b3MulSV( maxImpulse / length, newImpulse );
+				}
+				impulse = b3Sub( newImpulse, joint->springImpulse );
+			}
 			joint->springImpulse = b3Add( joint->springImpulse, impulse );
 
 			cdot = b3Add( cdot, b3MulMV( invInertiaSum, impulse ) );

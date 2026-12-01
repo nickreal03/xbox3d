@@ -1482,6 +1482,9 @@ B3_API float b3RevoluteJoint_GetSpringHertz( b3JointId jointId );
 
 /// Set the revolute joint spring damping ratio, non-dimensional
 B3_API void b3RevoluteJoint_SetSpringDampingRatio( b3JointId jointId, float dampingRatio );
+/// xLION R211: cap the spring's torque, N m (0: no cap, the default). The accumulated spring impulse is clamped to maxTorque x the sub-step,
+/// at warm start too: a capped spring yields to contacts instead of pushing a body through them.
+B3_API void b3RevoluteJoint_SetMaxSpringTorque( b3JointId jointId, float torque );
 
 /// Get the revolute joint spring damping ratio, non-dimensional
 B3_API float b3RevoluteJoint_GetSpringDampingRatio( b3JointId jointId );
@@ -1593,6 +1596,8 @@ B3_API float b3SphericalJoint_GetSpringHertz( b3JointId jointId );
 
 /// Set the spherical joint spring damping ratio, non-dimensional
 B3_API void b3SphericalJoint_SetSpringDampingRatio( b3JointId jointId, float dampingRatio );
+/// xLION R211: cap the spring's torque (the magnitude of the vector), N m (0: no cap, the default); clamped per sub-step and at warm start.
+B3_API void b3SphericalJoint_SetMaxSpringTorque( b3JointId jointId, float torque );
 
 /// Get the spherical joint spring damping ratio, non-dimensional
 B3_API float b3SphericalJoint_GetSpringDampingRatio( b3JointId jointId );
