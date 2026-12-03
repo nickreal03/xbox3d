@@ -23,7 +23,7 @@ typedef struct Leg
 	b3WorldId worldId;
 	b3BodyId bodies[LEG_COUNT];
 	b3JointId joints[LEG_COUNT];
-	float k[LEG_COUNT];
+	float k[LEG_COUNT], chain[LEG_COUNT], load[LEG_COUNT];
 } Leg;
 
 static const float s_mass[LEG_COUNT] = { 8.0f, 3.5f, 1.0f };
@@ -84,6 +84,8 @@ static Leg CreateLegOn( float gain, bool springInertia, bool gravity, bool kinem
 		float invSum = 1.0f / AverageInertia( leg.bodies[i] ) + ( i > 0 ? 1.0f / AverageInertia( leg.bodies[i - 1] ) : 0.0f );
 		float ie = 1.0f / invSum;
 		leg.k[i] = gain * m * 9.8f * l;
+		leg.chain[i] = chain;
+		leg.load[i] = m * 9.8f * l;
 
 		b3SphericalJointDef def = b3DefaultSphericalJointDef();
 		def.base.bodyIdA = i == 0 ? groundId : leg.bodies[i - 1];
@@ -298,8 +300,226 @@ static int TestKinematicHipFollow( void )
 	return 0;
 }
 
+// A foot landing: a vertical leg (thigh, shin, flat foot) under a kinematic hip that steps down 5 cm onto a floor, the targets the straight
+// leg, which puts the sole `gap` over the floor. Does anything hold the foot up once it is down (speculative contacts a few cm out)?
+static void LandFoot( float gap, float slope, float* hoverCm, float* kneeDeg, float* pushOutN )
+{
+	const float dt = 1.0f / 60.0f, gain = 800.0f;
+	const float lengths[2] = { 0.45f, 0.42f }, masses[3] = { 8.0f, 3.5f, 1.0f };
+	const float footHx = 0.12f, footHy = 0.03f, footHz = 0.05f, footOffsetY = -0.04f;
+	// the slope plane goes through the origin, normal n; the straight leg + an ankle turned by the slope puts the sole `gap` over it
+	b3Quat slopeQ = b3MakeQuatFromAxisAngle( (b3Vec3){ 0.0f, 0.0f, 1.0f }, slope );
+	b3Vec3 n = b3RotateVector( slopeQ, (b3Vec3){ 0.0f, 1.0f, 0.0f } );
+	b3Vec3 footFromAnkle = b3RotateVector( slopeQ, (b3Vec3){ 0.05f, footOffsetY, 0.0f } );
+	float hipY = ( gap + footHy - n.x * footFromAnkle.x - n.y * ( footFromAnkle.y - lengths[0] - lengths[1] ) ) / n.y;
+
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	b3WorldId worldId = b3CreateWorld( &worldDef );
+	b3BodyDef floorDef = b3DefaultBodyDef();
+	floorDef.position = (b3Pos){ -0.5f * n.x, -0.5f * n.y, 0.0f };
+	floorDef.rotation = slopeQ;
+	b3BodyId floorId = b3CreateBody( worldId, &floorDef );
+	b3ShapeDef floorShape = b3DefaultShapeDef();
+	b3BoxHull floorBox = b3MakeBoxHull( 5.0f, 0.5f, 5.0f );
+	b3CreateHullShape( floorId, &floorShape, &floorBox.base );
+
+	b3BodyDef hipDef = b3DefaultBodyDef();
+	hipDef.type = b3_kinematicBody;
+	hipDef.position = (b3Pos){ 0.0f, hipY + 0.05f, 0.0f };
+	b3BodyId hipId = b3CreateBody( worldId, &hipDef );
+
+	b3BodyId bodies[3];
+	float y = hipY + 0.05f;
+	for ( int i = 0; i < 3; ++i )
+	{
+		b3BodyDef def = b3DefaultBodyDef();
+		def.type = b3_dynamicBody;
+		def.position = i < 2 ? (b3Pos){ 0.0f, y - 0.5f * lengths[i], 0.0f } : (b3Pos){ 0.05f, y + footOffsetY, 0.0f };
+		bodies[i] = b3CreateBody( worldId, &def );
+		b3BoxHull box = i < 2 ? b3MakeBoxHull( 0.05f, 0.5f * lengths[i], 0.05f ) : b3MakeBoxHull( footHx, footHy, footHz );
+		b3ShapeDef shapeDef = b3DefaultShapeDef();
+		shapeDef.density = masses[i] / ( i < 2 ? 8.0f * 0.05f * 0.5f * lengths[i] * 0.05f : 8.0f * footHx * footHy * footHz );
+		b3CreateHullShape( bodies[i], &shapeDef, &box.base );
+		if ( i < 2 )
+		{
+			y -= lengths[i];
+		}
+	}
+
+	b3JointId joints[3];
+	for ( int i = 0; i < 3; ++i )
+	{
+		b3BodyId a = i == 0 ? hipId : bodies[i - 1], b = bodies[i];
+		float m = 0.0f;
+		for ( int j = i; j < 3; ++j )
+		{
+			m += masses[j];
+		}
+		float l = i == 0 ? 0.5f : ( i == 1 ? 0.3f : 0.06f );
+		float k = gain * m * 9.8f * l, chain = m * l * l;
+		float ie = 1.0f / ( 1.0f / AverageInertia( b ) + ( i > 0 ? 1.0f / AverageInertia( a ) : 0.0f ) );
+		b3SphericalJointDef def = b3DefaultSphericalJointDef();
+		def.base.bodyIdA = a;
+		def.base.bodyIdB = b;
+		def.base.localFrameA.p = i == 0 ? b3Vec3_zero : (b3Vec3){ 0.0f, -0.5f * lengths[i - 1], 0.0f };
+		def.base.localFrameB.p = i < 2 ? (b3Vec3){ 0.0f, 0.5f * lengths[i], 0.0f } : (b3Vec3){ -0.05f, -footOffsetY, 0.0f };
+		def.enableSpring = true;
+		def.hertz = sqrtf( k / ie ) / ( 2.0f * B3_PI );
+		def.dampingRatio = sqrtf( chain / ie );
+		def.targetRotation = i == 2 ? slopeQ : b3Quat_identity;
+		joints[i] = b3CreateSphericalJoint( worldId, &def );
+	}
+
+	float sumSole = 0.0f;
+	int count = 0;
+	float worstHover = 0.0f, worstKnee = 0.0f, worstPush = 0.0f;
+	for ( int step = 1; step <= 90; ++step )
+	{
+		float t = step * dt;
+		b3WorldTransform target = { { 0.0f, hipY + 0.05f * b3MaxFloat( 0.0f, 1.0f - t / 0.25f ), 0.0f }, b3Quat_identity };
+		b3Body_SetTargetTransform( hipId, target, dt, true );
+		b3World_Step( worldId, dt, 16 );
+		if ( t < 0.4f )
+		{
+			continue;
+		}
+		b3Pos c = b3Body_GetPosition( bodies[2] );
+		float sole = n.x * (float)c.x + n.y * (float)c.y + n.z * (float)c.z - footHy; // (the sole's centre over the plane)
+		sumSole += sole;
+		count += 1;
+		worstHover = b3MaxFloat( worstHover, sole - b3MaxFloat( gap, 0.0f ) );
+		worstKnee = b3MaxFloat( worstKnee, b3GetQuatAngle( b3InvMulQuat( b3Body_GetRotation( bodies[0] ), b3Body_GetRotation( bodies[1] ) ) ) * RAD_TO_DEG );
+		b3ContactData data[4];
+		int n = b3Body_GetContactData( bodies[2], data, 4 );
+		float push = 0.0f;
+		for ( int c = 0; c < n; ++c )
+		{
+			for ( int mi = 0; mi < data[c].manifoldCount; ++mi )
+			{
+				const b3Manifold* mf = data[c].manifolds + mi;
+				for ( int p = 0; p < mf->pointCount; ++p )
+				{
+					if ( mf->points[p].separation > 0.002f )
+					{
+						push += mf->points[p].totalNormalImpulse / dt;
+					}
+				}
+			}
+		}
+		worstPush = b3MaxFloat( worstPush, push );
+	}
+	*hoverCm = 100.0f * worstHover;
+	printf( "      (mean sole over the plane %.2f cm)\n", 100.0f * sumSole / count );
+	*kneeDeg = worstKnee;
+	*pushOutN = worstPush;
+	b3DestroyWorld( worldId );
+}
+
+// One actuator per joint: is the spring row (spring inertia + target velocity + cap) as good as the R118 explicit drive and the old
+// spring + feed-forward velocity motor? Same k, c and cap; the knee follows 0.6 sin(2 pi 1.5 t), gravity on, worst-case knee error.
+static float ActuatorTracking( float gain, int actuator, float capFactor, float amplitude )
+{
+	const float omega = 2.0f * B3_PI * 1.5f, dt = 1.0f / 60.0f;
+	Leg leg = CreateLeg( gain, actuator == 0, true );
+	b3Vec3 axisZ = { 0.0f, 0.0f, 1.0f };
+	for ( int i = 0; i < LEG_COUNT; ++i )
+	{
+		float cap = capFactor * leg.load[i], c = 2.0f * sqrtf( leg.k[i] * leg.chain[i] );
+		if ( actuator == 0 )
+		{
+			b3SphericalJoint_SetMaxSpringTorque( leg.joints[i], cap );
+		}
+		else if ( actuator == 1 )
+		{
+			b3SphericalJoint_EnableSpring( leg.joints[i], false );
+			b3SphericalJoint_SetDriveGains( leg.joints[i], (b3Vec3){ leg.k[i], leg.k[i], leg.k[i] }, (b3Vec3){ c, c, c }, cap );
+			b3SphericalJoint_SetDriveTarget( leg.joints[i], b3Quat_identity, b3Vec3_zero );
+			b3SphericalJoint_EnableDrive( leg.joints[i], true );
+		}
+		else
+		{
+			b3SphericalJoint_SetMaxSpringTorque( leg.joints[i], cap );
+			b3SphericalJoint_EnableMotor( leg.joints[i], true );
+			b3SphericalJoint_SetMaxMotorTorque( leg.joints[i], leg.k[i] ); // (xAnimation: FF 1 x K)
+		}
+	}
+	float worst = 0.0f;
+	for ( int step = 1; step <= 240; ++step )
+	{
+		float t = step * dt, angle = amplitude * sinf( omega * t );
+		b3Quat q = b3MakeQuatFromAxisAngle( axisZ, angle );
+		b3Vec3 w = b3MulSV( amplitude * omega * cosf( omega * t ), axisZ );
+		if ( actuator == 0 )
+		{
+			b3SphericalJoint_SetTargetRotation( leg.joints[1], q );
+			b3SphericalJoint_SetSpringTargetVelocity( leg.joints[1], w );
+		}
+		else if ( actuator == 1 )
+		{
+			b3SphericalJoint_SetDriveTarget( leg.joints[1], q, w );
+		}
+		else
+		{
+			b3SphericalJoint_SetTargetRotation( leg.joints[1], q );
+			b3SphericalJoint_SetMotorVelocity( leg.joints[1], b3RotateVector( b3Body_GetRotation( leg.bodies[0] ), w ) );
+		}
+		b3World_Step( leg.worldId, dt, 16 );
+		if ( step > 60 )
+		{
+			b3Quat r = JointRotation( &leg, 1 );
+			worst = b3MaxFloat( worst, fabsf( 2.0f * atan2f( r.v.z, r.s ) - angle ) * RAD_TO_DEG );
+		}
+	}
+	b3DestroyWorld( leg.worldId );
+	return worst;
+}
+
+static int TestOneActuator( void )
+{
+	for ( int g = 0; g < 3; ++g )
+	{
+		const float gs[] = { 100.0f, 800.0f, 3200.0f };
+		float spring = ActuatorTracking( gs[g], 0, 3.0f, 0.0f ), drive = ActuatorTracking( gs[g], 1, 3.0f, 0.0f );
+		printf( "    static hold, cap 3 Mgl gain %4.0f: spring row %.2f deg, R118 drive %.2f deg\n", gs[g], spring, drive );
+		ENSURE( spring <= drive );
+	}
+	// (a 3 Mgl cap cannot follow this swing at all - both actuators fall behind and fold; 10 Mgl can)
+	const float gains[] = { 100.0f, 800.0f, 3200.0f }, caps[] = { 10.0f, 1000.0f };
+	for ( int c = 0; c < 2; ++c )
+	{
+		for ( int g = 0; g < 3; ++g )
+		{
+			float e[3];
+			for ( int a = 0; a < 3; ++a )
+			{
+				e[a] = ActuatorTracking( gains[g], a, caps[c], 0.6f );
+			}
+			printf( "    cap %4.0f Mgl gain %4.0f knee worst error: spring row %.2f deg, R118 drive %.2f deg, spring + FF motor %.2f deg\n",
+					caps[c], gains[g], e[0], e[1], e[2] );
+			ENSURE( e[0] <= 1.15f * e[1] && e[0] < e[2] );
+		}
+	}
+	return 0;
+}
+
+static int TestFootLanding( void )
+{
+	const float gaps[] = { 0.005f, 0.0f, -0.01f, -0.03f };
+	for ( int g = 0; g < 8; ++g )
+	{
+		float hover, knee, push, slope = g < 4 ? 0.0f : 15.0f * B3_PI / 180.0f;
+		LandFoot( gaps[g % 4], slope, &hover, &knee, &push );
+		printf( "    landing, slope %2.0f, straight-leg sole %+.1f cm:", slope * RAD_TO_DEG, 100.0f * gaps[g % 4] );
+		printf( " sole over max(gap,0) worst %.2f cm, knee worst %.2f deg, push from points > 2 mm out %.1f N\n",
+				hover, knee, push );
+	}
+	return 0;
+}
+
 int JointDriveTest( void )
 {
+	RUN_SUBTEST( TestOneActuator );
+	RUN_SUBTEST( TestFootLanding );
 	RUN_SUBTEST( TestKinematicHipFollow );
 	RUN_SUBTEST( TestSpringDeliveryInChain );
 	RUN_SUBTEST( TestSpringTargetVelocity );
