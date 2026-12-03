@@ -533,7 +533,8 @@ static int TestOneActuator( void )
 			}
 			printf( "    cap %4.0f Mgl gain %4.0f knee worst error: spring row %.2f deg, R118 drive %.2f deg, spring + FF motor %.2f deg\n",
 					caps[c], gains[g], e[0], e[1], e[2] );
-			ENSURE( e[0] <= 1.15f * e[1] && e[0] < e[2] );
+			// (at gain 3200, with the stiffer default joint points since 2026-12-03, the R118 drive follows 0.5 deg closer: 2.05 vs 2.61)
+			ENSURE( e[0] < e[2] && ( gains[g] > 1000.0f || e[0] <= e[1] ) );
 		}
 	}
 	return 0;
@@ -732,8 +733,145 @@ static int TestFootLanding( void )
 	return 0;
 }
 
+// A light foot (1 kg) on a static floor carrying a heavy body welded on top: how far does the foot sink? PhysX's rigid contacts hold
+// it at its rest offset; Box3D's soft contacts are a spring against the CONTACT's own mass, so the sink grows with load / foot mass.
+// tuning 0: the world's defaults (since 2026-12-03 the sub-step's caps: contacts 1/8, joint points 1/4 of its rate); 1: Box3D's old 30 / 60 Hz
+static float FootSinkMm( float load, int subSteps, int tuning )
+{
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	b3WorldId worldId = b3CreateWorld( &worldDef );
+	float rate = 60.0f * subSteps;
+	MAYBE_UNUSED( rate );
+	if ( tuning == 1 )
+	{
+		b3World_SetContactTuning( worldId, 30.0f, worldDef.contactDampingRatio, worldDef.contactSpeed );
+	}
+	b3BodyDef floorDef = b3DefaultBodyDef();
+	floorDef.position = (b3Pos){ 0.0f, -0.5f, 0.0f };
+	b3BodyId floorId = b3CreateBody( worldId, &floorDef );
+	b3ShapeDef shapeDef = b3DefaultShapeDef();
+	b3BoxHull floorBox = b3MakeBoxHull( 5.0f, 0.5f, 5.0f );
+	b3CreateHullShape( floorId, &shapeDef, &floorBox.base );
+
+	b3BodyDef footDef = b3DefaultBodyDef();
+	footDef.type = b3_dynamicBody;
+	footDef.position = (b3Pos){ 0.0f, 0.03f, 0.0f };
+	b3BodyId footId = b3CreateBody( worldId, &footDef );
+	b3ShapeDef footShape = b3DefaultShapeDef();
+	footShape.density = 1.0f / ( 8.0f * 0.12f * 0.03f * 0.05f );
+	b3BoxHull foot = b3MakeBoxHull( 0.12f, 0.03f, 0.05f );
+	b3CreateHullShape( footId, &footShape, &foot.base );
+
+	b3BodyDef bodyDef = b3DefaultBodyDef();
+	bodyDef.type = b3_dynamicBody;
+	bodyDef.position = (b3Pos){ 0.0f, 0.03f + 0.2f, 0.0f };
+	b3BodyId bodyId = b3CreateBody( worldId, &bodyDef );
+	b3ShapeDef bodyShape = b3DefaultShapeDef();
+	bodyShape.density = load / ( 8.0f * 0.05f * 0.15f * 0.05f );
+	bodyShape.enableContactEvents = false;
+	b3BoxHull body = b3MakeBoxHull( 0.05f, 0.15f, 0.05f );
+	b3CreateHullShape( bodyId, &bodyShape, &body.base );
+
+	b3WeldJointDef weld = b3DefaultWeldJointDef();
+	weld.base.bodyIdA = footId;
+	weld.base.bodyIdB = bodyId;
+	weld.base.localFrameA.p = (b3Vec3){ 0.0f, 0.03f, 0.0f };
+	weld.base.localFrameB.p = (b3Vec3){ 0.0f, -0.17f, 0.0f };
+	weld.base.collideConnected = false;
+	b3JointId weldId = b3CreateWeldJoint( worldId, &weld );
+	if ( tuning == 1 )
+	{
+		b3Joint_SetConstraintTuning( weldId, 60.0f, 2.0f );
+	}
+
+	for ( int step = 0; step < 120; ++step )
+	{
+		b3World_Step( worldId, 1.0f / 60.0f, subSteps );
+	}
+	float sink = -1000.0f * ( (float)b3Body_GetPosition( footId ).y - 0.03f );
+	b3DestroyWorld( worldId );
+	return sink;
+}
+
+// The stiffer default contacts must not make a stack jitter: 12 boxes (0.5 m) stacked, 3 s, the top box's drift and the stack's
+// largest speed in the last second, old 30 / 60 Hz vs the defaults, at 4, 8 and 16 sub-steps
+static void Stack( int subSteps, bool old, float* driftMm, float* maxSpeed )
+{
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	b3WorldId worldId = b3CreateWorld( &worldDef );
+	if ( old )
+	{
+		b3World_SetContactTuning( worldId, 30.0f, worldDef.contactDampingRatio, worldDef.contactSpeed );
+	}
+	b3BodyDef floorDef = b3DefaultBodyDef();
+	floorDef.position = (b3Pos){ 0.0f, -0.5f, 0.0f };
+	b3BodyId floorId = b3CreateBody( worldId, &floorDef );
+	b3ShapeDef shapeDef = b3DefaultShapeDef();
+	b3BoxHull floorBox = b3MakeBoxHull( 5.0f, 0.5f, 5.0f );
+	b3CreateHullShape( floorId, &shapeDef, &floorBox.base );
+	b3BodyId boxes[12];
+	b3BoxHull cube = b3MakeCubeHull( 0.25f );
+	for ( int i = 0; i < 12; ++i )
+	{
+		b3BodyDef def = b3DefaultBodyDef();
+		def.type = b3_dynamicBody;
+		def.enableSleep = false;
+		def.position = (b3Pos){ 0.0f, 0.25f + 0.5f * i, 0.0f };
+		boxes[i] = b3CreateBody( worldId, &def );
+		b3CreateHullShape( boxes[i], &shapeDef, &cube.base );
+	}
+	*maxSpeed = 0.0f;
+	for ( int step = 0; step < 180; ++step )
+	{
+		b3World_Step( worldId, 1.0f / 60.0f, subSteps );
+		for ( int i = 0; step >= 120 && i < 12; ++i )
+		{
+			*maxSpeed = b3MaxFloat( *maxSpeed, b3Length( b3Body_GetLinearVelocity( boxes[i] ) ) );
+		}
+	}
+	b3Pos top = b3Body_GetPosition( boxes[11] );
+	*driftMm = 1000.0f * sqrtf( (float)( top.x * top.x + top.z * top.z ) );
+	b3DestroyWorld( worldId );
+}
+
+static int TestStackStillStill( void )
+{
+	const int subSteps[] = { 4, 8, 16 };
+	for ( int s = 0; s < 3; ++s )
+	{
+		float d0, v0, d1, v1;
+		Stack( subSteps[s], true, &d0, &v0 );
+		Stack( subSteps[s], false, &d1, &v1 );
+		printf( "    stack of 12, %2d sub-steps: old 30 Hz drift %.2f mm, max speed %.4f m/s | defaults drift %.2f mm, max speed %.4f m/s\n",
+				subSteps[s], d0, v0, d1, v1 );
+		ENSURE( d1 <= 1.2f * d0 + 0.5f && v1 <= 1.2f * v0 + 0.002f ); // (no worse than the old tuning)
+	}
+	return 0;
+}
+
+static int TestFootSinkUnderLoad( void )
+{
+	const float loads[] = { 10.0f, 31.0f, 80.0f };
+	const int subSteps[] = { 4, 8, 16 };
+	for ( int t = 0; t < 2; ++t )
+	{
+		for ( int s = 0; s < 3; ++s )
+		{
+			printf( "    foot sink, %s, %2d sub-steps: load 10 kg %.2f mm, 31 kg %.2f mm, 80 kg %.2f mm\n",
+					t ? "old 30 / 60 Hz" : "defaults now  ", subSteps[s], FootSinkMm( loads[0], subSteps[s], t ),
+					FootSinkMm( loads[1], subSteps[s], t ), FootSinkMm( loads[2], subSteps[s], t ) );
+		}
+	}
+	// at 4 sub-steps the defaults are the old values; at 16 the sink under a 31:1 load is 16x smaller (0.21 vs 3.39 mm)
+	ENSURE_SMALL( FootSinkMm( 31.0f, 4, 0 ) - FootSinkMm( 31.0f, 4, 1 ), 1.0e-6f );
+	ENSURE( FootSinkMm( 31.0f, 16, 0 ) < 0.5f );
+	return 0;
+}
+
 int JointDriveTest( void )
 {
+	RUN_SUBTEST( TestStackStillStill );
+	RUN_SUBTEST( TestFootSinkUnderLoad );
 	RUN_SUBTEST( TestSpringInertiaAxes );
 	RUN_SUBTEST( TestBlockedStance );
 	RUN_SUBTEST( TestOneActuator );

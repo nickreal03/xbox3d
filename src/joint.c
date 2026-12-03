@@ -27,7 +27,7 @@ static b3JointDef b3DefaultJointDef( void )
 	def.localFrameB.q = b3Quat_identity;
 	def.forceThreshold = FLT_MAX;
 	def.torqueThreshold = FLT_MAX;
-	def.constraintHertz = 60.0f;
+	def.constraintHertz = FLT_MAX; // xLION: as stiff as the sub-step allows (capped at 1/4 of its rate: 60 Hz at 4 x 60 Hz, as before)
 	def.constraintDampingRatio = 2.0f;
 	def.drawScale = b3GetLengthUnitsPerMeter();
 	def.internalValue = B3_SECRET_COOKIE;

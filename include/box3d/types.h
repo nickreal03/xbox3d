@@ -159,6 +159,7 @@ typedef struct b3WorldDef
 	float hitEventThreshold;
 
 	/// Contact stiffness. Cycles per second. Increasing this increases the speed of overlap recovery, but can introduce jitter.
+	/// Capped at 1/8 of the sub-step rate. xLION default: FLT_MAX, i.e. the cap (30 Hz at 4 sub-steps of 60 Hz, 120 Hz at 16).
 	float contactHertz;
 
 	/// Contact bounciness. Non-dimensional. You can speed up overlap recovery by decreasing this with
@@ -658,7 +659,7 @@ typedef struct b3JointDef
 	/// Torque threshold for joint events
 	float torqueThreshold;
 
-	/// Constraint hertz (advanced feature)
+	/// Constraint hertz (advanced feature). Capped at 1/4 of the sub-step rate. xLION default: FLT_MAX, i.e. the cap.
 	float constraintHertz;
 
 	/// Constraint damping ratio (advanced feature)
