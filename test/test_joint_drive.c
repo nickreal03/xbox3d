@@ -509,6 +509,8 @@ static int TestOneActuator( void )
 static bool s_stiffConstraints = false; // contacts at 120 Hz (static 240) and joint point constraints at 240 Hz instead of 30 / 60
 static float s_stretchCm = 0.0f;		 // the leg joints' summed point separation
 static float s_footTiltDeg = 0.0f;
+static bool s_slidePelvis = false; // the yielding pelvis as a vertical slide (xLIONCore v3) instead of the capped motor joint
+static b3JointId s_slideId;
 
 static void BlockedStance( bool dynamicPelvis, float legCap, float drop, float* soleCm, float* kneeDeg, float* pelvisRiseCm )
 {
@@ -546,6 +548,26 @@ static void BlockedStance( bool dynamicPelvis, float legCap, float drop, float* 
 		b3CreateHullShape( pelvisId, &shapeDef, &box.base );
 
 		float weight = ( pelvisMass + masses[0] + masses[1] + masses[2] ) * 9.8f;
+		if ( s_slidePelvis )
+		{
+			// xLIONCore's yielding pelvis v3: a vertical slide (prismatic along world up) under the kinematic anchor; its capped motor servos the
+			// height back (speed = -translation / 0.1 s, force <= 1.5 x weight), range -1..+15 cm; turning and sideways held exactly. (An uncapped
+			// spring does not yield: the force it needs to rise 5 cm beats the floor's soft contact.)
+			b3Quat up = { { 0.0f, 0.0f, 0.70710678f }, 0.70710678f }; // (the slide axis is frame A's x: x -> +y, 90 deg about z)
+			b3PrismaticJointDef slide = b3DefaultPrismaticJointDef();
+			slide.base.bodyIdA = anchorId;
+			slide.base.bodyIdB = pelvisId;
+			slide.base.localFrameA.q = up;
+			slide.base.localFrameB.q = up;
+			slide.enableMotor = true;
+			slide.maxMotorForce = 1.5f * weight;
+			slide.enableLimit = true;
+			slide.lowerTranslation = -0.01f;
+			slide.upperTranslation = 0.15f;
+			s_slideId = b3CreatePrismaticJoint( worldId, &slide );
+		}
+		else
+		{
 		b3MotorJointDef motor = b3DefaultMotorJointDef();
 		motor.base.bodyIdA = anchorId;
 		motor.base.bodyIdB = pelvisId;
@@ -556,6 +578,7 @@ static void BlockedStance( bool dynamicPelvis, float legCap, float drop, float* 
 		motor.angularDampingRatio = 1.0f;
 		motor.maxSpringTorque = 300.0f;
 		b3CreateMotorJoint( worldId, &motor );
+		}
 	}
 
 	b3BodyId bodies[3];
@@ -611,6 +634,10 @@ static void BlockedStance( bool dynamicPelvis, float legCap, float drop, float* 
 
 	for ( int step = 0; step < 90; ++step )
 	{
+		if ( dynamicPelvis && s_slidePelvis )
+		{
+			b3PrismaticJoint_SetMotorSpeed( s_slideId, -b3PrismaticJoint_GetTranslation( s_slideId ) / 0.1f );
+		}
 		b3World_Step( worldId, dt, 16 );
 	}
 	s_stretchCm = 0.0f;
@@ -631,17 +658,18 @@ static int TestBlockedStance( void )
 	for ( int s = 0; s < 2; ++s )
 	{
 		s_stiffConstraints = s == 1;
-		for ( int p = 0; p < 2; ++p )
+		for ( int p = 0; p < 3; ++p )
 		{
+			s_slidePelvis = p == 2;
 			for ( int c = 0; c < 2; ++c )
 			{
 				float sole, knee, rise;
-				BlockedStance( p == 1, caps[c], 0.05f, &sole, &knee, &rise );
+				BlockedStance( p >= 1, caps[c], 0.05f, &sole, &knee, &rise );
 				printf( "    blocked stance, hips 5 cm low, %s, %s pelvis, legs %s: sole %+.2f cm, foot tilt %.1f deg, knee %.1f deg, pelvis over "
 						"command %+.2f cm, joint stretch %.2f cm\n",
-						s ? "stiff contacts+joints" : "default tuning", p ? "yielding" : "kinematic", c ? "capped 3 Mgl" : "uncapped", sole,
-						s_footTiltDeg, knee, rise, s_stretchCm );
-				if ( s == 1 && p == 1 )
+						s ? "stiff contacts+joints" : "default tuning", p == 0 ? "kinematic" : ( p == 1 ? "yielding (motor)" : "yielding (slide)" ),
+						c ? "capped 3 Mgl" : "uncapped", sole, s_footTiltDeg, knee, rise, s_stretchCm );
+				if ( s == 1 && p >= 1 )
 				{
 					ENSURE( sole > -0.2f && rise > 4.5f && s_stretchCm < 0.2f );
 				}
@@ -649,6 +677,7 @@ static int TestBlockedStance( void )
 		}
 	}
 	s_stiffConstraints = false;
+	s_slidePelvis = false;
 	return 0;
 }
 

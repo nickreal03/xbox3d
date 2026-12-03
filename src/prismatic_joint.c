@@ -14,7 +14,7 @@
 #include "box3d/box3d.h"
 
 // Linear constraint (point-to-line)
-// joint axis is along joint frame A local z-axis
+// joint axis is along joint frame A local x-axis
 // perpX and perpY are world vectors fixed in A
 //
 // d = pB - pA = xB + rB - xA - rA
