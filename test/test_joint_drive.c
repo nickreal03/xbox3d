@@ -502,6 +502,156 @@ static int TestOneActuator( void )
 	return 0;
 }
 
+// Blocked stance (research revision fixture): a planted leg under hips commanded `drop` too low (the straight leg's sole would be `drop`
+// into the floor). B: the pelvis kinematic (Supported today). C: the pelvis dynamic, pulled to the commanded pose by a motor joint with a
+// capped force and torque (a yielding pelvis). Legs: springs to straight, gain 800, optional cap (x M g l). What gives: the floor, the knee
+// or the pelvis?
+static bool s_stiffConstraints = false; // contacts at 120 Hz (static 240) and joint point constraints at 240 Hz instead of 30 / 60
+static float s_stretchCm = 0.0f;		 // the leg joints' summed point separation
+static float s_footTiltDeg = 0.0f;
+
+static void BlockedStance( bool dynamicPelvis, float legCap, float drop, float* soleCm, float* kneeDeg, float* pelvisRiseCm )
+{
+	b3JointId legJoints[3];
+	const float dt = 1.0f / 60.0f, gain = 800.0f;
+	const float lengths[2] = { 0.45f, 0.42f }, masses[3] = { 8.0f, 3.5f, 1.0f }, pelvisMass = 10.0f;
+	const float footHx = 0.12f, footHy = 0.03f, footHz = 0.05f, footOffsetY = -0.04f;
+	float hipY = lengths[0] + lengths[1] - footOffsetY + footHy - drop;
+
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	b3WorldId worldId = b3CreateWorld( &worldDef );
+	b3BodyDef floorDef = b3DefaultBodyDef();
+	floorDef.position = (b3Pos){ 0.0f, -0.5f, 0.0f };
+	b3BodyId floorId = b3CreateBody( worldId, &floorDef );
+	b3ShapeDef floorShape = b3DefaultShapeDef();
+	b3BoxHull floorBox = b3MakeBoxHull( 5.0f, 0.5f, 5.0f );
+	b3CreateHullShape( floorId, &floorShape, &floorBox.base );
+
+	// the commanded pelvis: kinematic (B), or the anchor a dynamic pelvis is pulled to (C)
+	b3BodyDef anchorDef = b3DefaultBodyDef();
+	anchorDef.type = b3_kinematicBody;
+	anchorDef.position = (b3Pos){ 0.0f, hipY, 0.0f };
+	b3BodyId anchorId = b3CreateBody( worldId, &anchorDef );
+	b3BodyId pelvisId = anchorId;
+	if ( dynamicPelvis )
+	{
+		b3BodyDef pelvisDef = b3DefaultBodyDef();
+		pelvisDef.type = b3_dynamicBody;
+		pelvisDef.position = (b3Pos){ 0.0f, hipY + drop, 0.0f }; // (starts where the straight leg stands)
+		pelvisId = b3CreateBody( worldId, &pelvisDef );
+		b3ShapeDef shapeDef = b3DefaultShapeDef();
+		shapeDef.density = pelvisMass / ( 8.0f * 0.15f * 0.1f * 0.1f );
+		shapeDef.enableSensorEvents = false;
+		b3BoxHull box = b3MakeBoxHull( 0.15f, 0.1f, 0.1f );
+		b3CreateHullShape( pelvisId, &shapeDef, &box.base );
+
+		float weight = ( pelvisMass + masses[0] + masses[1] + masses[2] ) * 9.8f;
+		b3MotorJointDef motor = b3DefaultMotorJointDef();
+		motor.base.bodyIdA = anchorId;
+		motor.base.bodyIdB = pelvisId;
+		motor.linearHertz = 5.0f;
+		motor.linearDampingRatio = 1.0f;
+		motor.maxSpringForce = 1.5f * weight;
+		motor.angularHertz = 5.0f;
+		motor.angularDampingRatio = 1.0f;
+		motor.maxSpringTorque = 300.0f;
+		b3CreateMotorJoint( worldId, &motor );
+	}
+
+	b3BodyId bodies[3];
+	float y = ( dynamicPelvis ? hipY + drop : hipY );
+	for ( int i = 0; i < 3; ++i )
+	{
+		b3BodyDef def = b3DefaultBodyDef();
+		def.type = b3_dynamicBody;
+		def.position = i < 2 ? (b3Pos){ 0.0f, y - 0.5f * lengths[i], 0.0f } : (b3Pos){ 0.05f, y + footOffsetY, 0.0f };
+		bodies[i] = b3CreateBody( worldId, &def );
+		b3BoxHull box = i < 2 ? b3MakeBoxHull( 0.05f, 0.5f * lengths[i], 0.05f ) : b3MakeBoxHull( footHx, footHy, footHz );
+		b3ShapeDef shapeDef = b3DefaultShapeDef();
+		shapeDef.density = masses[i] / ( i < 2 ? 8.0f * 0.05f * 0.5f * lengths[i] * 0.05f : 8.0f * footHx * footHy * footHz );
+		b3CreateHullShape( bodies[i], &shapeDef, &box.base );
+		if ( i < 2 )
+		{
+			y -= lengths[i];
+		}
+	}
+
+	for ( int i = 0; i < 3; ++i )
+	{
+		b3BodyId a = i == 0 ? pelvisId : bodies[i - 1], b = bodies[i];
+		float m = 0.0f;
+		for ( int j = i; j < 3; ++j )
+		{
+			m += masses[j];
+		}
+		float l = i == 0 ? 0.5f : ( i == 1 ? 0.3f : 0.06f );
+		float k = gain * m * 9.8f * l, chain = m * l * l;
+		b3SphericalJointDef def = b3DefaultSphericalJointDef();
+		def.base.bodyIdA = a;
+		def.base.bodyIdB = b;
+		def.base.localFrameA.p = i == 0 ? b3Vec3_zero : (b3Vec3){ 0.0f, -0.5f * lengths[i - 1], 0.0f };
+		def.base.localFrameB.p = i < 2 ? (b3Vec3){ 0.0f, 0.5f * lengths[i], 0.0f } : (b3Vec3){ -0.05f, -footOffsetY, 0.0f };
+		def.enableSpring = true;
+		def.hertz = sqrtf( k / chain ) / ( 2.0f * B3_PI );
+		def.dampingRatio = 1.0f;
+		def.targetRotation = b3Quat_identity;
+		b3JointId jointId = b3CreateSphericalJoint( worldId, &def );
+		b3SphericalJoint_SetSpringInertia( jointId, chain );
+		b3SphericalJoint_SetMaxSpringTorque( jointId, legCap * m * 9.8f * l );
+		if ( s_stiffConstraints )
+		{
+			b3Joint_SetConstraintTuning( jointId, 240.0f, 2.0f );
+		}
+		legJoints[i] = jointId;
+	}
+	if ( s_stiffConstraints )
+	{
+		b3World_SetContactTuning( worldId, 120.0f, 10.0f, 3.0f );
+	}
+
+	for ( int step = 0; step < 90; ++step )
+	{
+		b3World_Step( worldId, dt, 16 );
+	}
+	s_stretchCm = 0.0f;
+	for ( int i = 0; i < 3; ++i )
+	{
+		s_stretchCm += 100.0f * b3Joint_GetLinearSeparation( legJoints[i] );
+	}
+	*soleCm = 100.0f * ( (float)b3Body_GetPosition( bodies[2] ).y - footHy ); // (the sole's centre; a fat AABB reads 2 cm low)
+	*kneeDeg = b3GetQuatAngle( b3InvMulQuat( b3Body_GetRotation( bodies[0] ), b3Body_GetRotation( bodies[1] ) ) ) * RAD_TO_DEG;
+	s_footTiltDeg = b3GetQuatAngle( b3Body_GetRotation( bodies[2] ) ) * RAD_TO_DEG;
+	*pelvisRiseCm = 100.0f * ( (float)b3Body_GetPosition( pelvisId ).y - hipY );
+	b3DestroyWorld( worldId );
+}
+
+static int TestBlockedStance( void )
+{
+	const float caps[] = { 0.0f, 3.0f };
+	for ( int s = 0; s < 2; ++s )
+	{
+		s_stiffConstraints = s == 1;
+		for ( int p = 0; p < 2; ++p )
+		{
+			for ( int c = 0; c < 2; ++c )
+			{
+				float sole, knee, rise;
+				BlockedStance( p == 1, caps[c], 0.05f, &sole, &knee, &rise );
+				printf( "    blocked stance, hips 5 cm low, %s, %s pelvis, legs %s: sole %+.2f cm, foot tilt %.1f deg, knee %.1f deg, pelvis over "
+						"command %+.2f cm, joint stretch %.2f cm\n",
+						s ? "stiff contacts+joints" : "default tuning", p ? "yielding" : "kinematic", c ? "capped 3 Mgl" : "uncapped", sole,
+						s_footTiltDeg, knee, rise, s_stretchCm );
+				if ( s == 1 && p == 1 )
+				{
+					ENSURE( sole > -0.2f && rise > 4.5f && s_stretchCm < 0.2f );
+				}
+			}
+		}
+	}
+	s_stiffConstraints = false;
+	return 0;
+}
+
 static int TestFootLanding( void )
 {
 	const float gaps[] = { 0.005f, 0.0f, -0.01f, -0.03f };
@@ -518,6 +668,7 @@ static int TestFootLanding( void )
 
 int JointDriveTest( void )
 {
+	RUN_SUBTEST( TestBlockedStance );
 	RUN_SUBTEST( TestOneActuator );
 	RUN_SUBTEST( TestFootLanding );
 	RUN_SUBTEST( TestKinematicHipFollow );
