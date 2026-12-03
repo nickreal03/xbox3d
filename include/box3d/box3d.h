@@ -789,6 +789,7 @@ B3_API int b3Body_GetContactData( b3BodyId bodyId, b3ContactData* contactData, i
 
 /// Get the current world AABB that contains all the attached shapes. Note that this may not encompass the body origin.
 /// If there are no shapes attached then the returned AABB is empty and centered on the body origin.
+/// xLION: tight (the shapes' own bounds); before 2026-12-03 it carried the 2 cm speculative margin. b3Shape_GetAABB is still the fat box.
 B3_API b3AABB b3Body_ComputeAABB( b3BodyId bodyId );
 
 /// The minimum distance from any shape to the shape centroid.

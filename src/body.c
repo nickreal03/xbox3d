@@ -532,12 +532,15 @@ b3AABB b3Body_ComputeAABB( b3BodyId bodyId )
 		return (b3AABB){ p, p };
 	}
 
+	// xLION: the shapes' own bounds at the body's transform. shape->aabb is inflated by the speculative distance (2 cm): a foot read
+	// from it sat 2 cm under the floor (2026-12-03).
+	b3WorldTransform transform = b3GetBodyTransform( world, body->id );
 	b3Shape* shape = b3Array_Get( world->shapes, body->headShapeId );
-	b3AABB aabb = shape->aabb;
+	b3AABB aabb = b3ComputeFatShapeAABB( shape, transform, 0.0f );
 	while ( shape->nextShapeId != B3_NULL_INDEX )
 	{
 		shape = b3Array_Get( world->shapes, shape->nextShapeId );
-		aabb = b3AABB_Union( aabb, shape->aabb );
+		aabb = b3AABB_Union( aabb, b3ComputeFatShapeAABB( shape, transform, 0.0f ) );
 	}
 
 	return aabb;

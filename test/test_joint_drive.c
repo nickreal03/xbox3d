@@ -1005,8 +1005,29 @@ static int TestKickBox( void )
 	return 0;
 }
 
+// b3Body_ComputeAABB is the shapes' own bounds (xAnimation's gait ground and balancer read feet from it)
+static int TestBodyAABBTight( void )
+{
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	b3WorldId worldId = b3CreateWorld( &worldDef );
+	b3BodyDef def = b3DefaultBodyDef();
+	def.type = b3_dynamicBody;
+	def.position = (b3Pos){ 1.0f, 2.0f, 3.0f };
+	b3BodyId bodyId = b3CreateBody( worldId, &def );
+	b3ShapeDef shapeDef = b3DefaultShapeDef();
+	b3BoxHull box = b3MakeBoxHull( 0.12f, 0.03f, 0.05f );
+	b3CreateHullShape( bodyId, &shapeDef, &box.base );
+	b3World_Step( worldId, 0.0f, 1 );
+	b3AABB aabb = b3Body_ComputeAABB( bodyId );
+	ENSURE_SMALL( aabb.lowerBound.y - 1.97f, 1.0e-4f );
+	ENSURE_SMALL( aabb.upperBound.x - 1.12f, 1.0e-4f );
+	b3DestroyWorld( worldId );
+	return 0;
+}
+
 int JointDriveTest( void )
 {
+	RUN_SUBTEST( TestBodyAABBTight );
 	RUN_SUBTEST( TestKickBox );
 	RUN_SUBTEST( TestStackStillStill );
 	RUN_SUBTEST( TestFootSinkUnderLoad );
