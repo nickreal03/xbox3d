@@ -36,7 +36,7 @@ static float AverageInertia( b3BodyId bodyId )
 	return ( i.cx.x + i.cy.y + i.cz.z ) / 3.0f;
 }
 
-static Leg CreateLeg( float gain, bool springInertia, bool gravity )
+static Leg CreateLegOn( float gain, bool springInertia, bool gravity, bool kinematicHip, b3BodyId* hipId )
 {
 	Leg leg = { 0 };
 	b3WorldDef worldDef = b3DefaultWorldDef();
@@ -44,7 +44,16 @@ static Leg CreateLeg( float gain, bool springInertia, bool gravity )
 	leg.worldId = b3CreateWorld( &worldDef );
 
 	b3BodyDef groundDef = b3DefaultBodyDef();
+	if ( kinematicHip )
+	{
+		groundDef.type = b3_kinematicBody;
+		groundDef.position = (b3Pos){ 0.0f, 1.0f, 0.0f };
+	}
 	b3BodyId groundId = b3CreateBody( leg.worldId, &groundDef );
+	if ( hipId != NULL )
+	{
+		*hipId = groundId;
+	}
 
 	float x = 0.0f;
 	for ( int i = 0; i < LEG_COUNT; ++i )
@@ -79,7 +88,7 @@ static Leg CreateLeg( float gain, bool springInertia, bool gravity )
 		b3SphericalJointDef def = b3DefaultSphericalJointDef();
 		def.base.bodyIdA = i == 0 ? groundId : leg.bodies[i - 1];
 		def.base.bodyIdB = leg.bodies[i];
-		def.base.localFrameA.p = i == 0 ? (b3Vec3){ 0.0f, 1.0f, 0.0f } : (b3Vec3){ 0.5f * s_length[i - 1], 0.0f, 0.0f };
+		def.base.localFrameA.p = i == 0 ? (b3Vec3){ 0.0f, kinematicHip ? 0.0f : 1.0f, 0.0f } : (b3Vec3){ 0.5f * s_length[i - 1], 0.0f, 0.0f };
 		def.base.localFrameB.p = (b3Vec3){ -0.5f * s_length[i], 0.0f, 0.0f };
 		def.enableSpring = true;
 		float inertia = springInertia ? chain : ie;
@@ -93,6 +102,11 @@ static Leg CreateLeg( float gain, bool springInertia, bool gravity )
 		}
 	}
 	return leg;
+}
+
+static Leg CreateLeg( float gain, bool springInertia, bool gravity )
+{
+	return CreateLegOn( gain, springInertia, gravity, false, NULL );
 }
 
 static b3Quat JointRotation( const Leg* leg, int i )
@@ -248,8 +262,45 @@ static int TestSpringTorqueSpeedSlope( void )
 	return 0;
 }
 
+// Supported mode: the hip is kinematic and moves like a walking pelvis (1.3 m/s forward, 4 cm bob at 2 Hz, 0.3 rad pitch at 1 Hz), every
+// target the straight leg at rest relative to the hip. Inertial loads are small next to K: the joints must stay within a degree.
+static int TestKinematicHipFollow( void )
+{
+	const float dt = 1.0f / 60.0f;
+	for ( int mode = 0; mode < 2; ++mode )
+	{
+		b3BodyId hipId;
+		Leg leg = CreateLegOn( 800.0f, mode == 1, true, true, &hipId );
+		float worst[LEG_COUNT] = { 0 };
+		for ( int step = 1; step <= 240; ++step )
+		{
+			float t = step * dt;
+			b3WorldTransform target;
+			target.p = (b3Pos){ 1.3f * t, 1.0f + 0.04f * sinf( 4.0f * B3_PI * t ), 0.0f };
+			target.q = b3MakeQuatFromAxisAngle( (b3Vec3){ 0.0f, 0.0f, 1.0f }, 0.3f * sinf( 2.0f * B3_PI * t ) );
+			b3Body_SetTargetTransform( hipId, target, dt, true );
+			b3World_Step( leg.worldId, dt, 16 );
+			for ( int i = 0; step > 30 && i < LEG_COUNT; ++i )
+			{
+				b3Quat qA = b3Body_GetRotation( i == 0 ? hipId : leg.bodies[i - 1] );
+				float e = b3GetQuatAngle( b3InvMulQuat( qA, b3Body_GetRotation( leg.bodies[i] ) ) ) * RAD_TO_DEG;
+				worst[i] = b3MaxFloat( worst[i], e );
+			}
+		}
+		printf( "    kinematic walking hip, %-14s worst error hip %.2f knee %.2f ankle %.2f deg\n", mode ? "spring inertia" : "two-body (xA)",
+				worst[0], worst[1], worst[2] );
+		b3DestroyWorld( leg.worldId );
+		for ( int i = 0; i < LEG_COUNT; ++i )
+		{
+			ENSURE( worst[i] < 1.0f );
+		}
+	}
+	return 0;
+}
+
 int JointDriveTest( void )
 {
+	RUN_SUBTEST( TestKinematicHipFollow );
 	RUN_SUBTEST( TestSpringDeliveryInChain );
 	RUN_SUBTEST( TestSpringTargetVelocity );
 	RUN_SUBTEST( TestSpringFeedForward );
