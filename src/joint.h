@@ -183,6 +183,8 @@ typedef struct b3RevoluteJoint
 	float dampingRatio;
 	float maxMotorTorque;
 	float maxSpringTorque; // xLION R211: the implicit spring's torque cap (N m; 0: none) - a capped spring loses to a contact
+	float springInertia;   // xLION: the inertia (kg m^2) the spring's hertz and damping ratio are realized against (0: the two bodies')
+	float springTargetSpeed; // xLION: the target angle's speed, rad/s (the damper pulls toward it)
 	float motorSpeed;
 	float targetAngle;
 	float lowerAngle;
@@ -217,6 +219,7 @@ typedef struct b3SphericalJoint
 	float dampingRatio;
 	float maxMotorTorque;
 	float maxSpringTorque; // xLION R211: the implicit spring's torque cap (N m; 0: none) - a capped spring loses to a contact
+	float springInertia;   // xLION: the inertia (kg m^2) the spring's hertz and damping ratio are realized against (0: the two bodies')
 	b3Vec3 motorVelocity;
 	float lowerTwistAngle;
 	float upperTwistAngle;
@@ -245,6 +248,10 @@ typedef struct b3SphericalJoint
 	float swingMass;
 	float twistMass;
 	b3Softness springSoftness;
+	b3Matrix3 springMass; // springInertia > 0: (invI_A + invI_B + gamma 1)^-1, the implicit spring's effective mass
+	float springGamma;
+	b3Vec3 springTargetVelocity; // xLION: the target's relative angular velocity (B vs A) in joint frame A, rad/s
+	bool hasSpringTargetVelocity;
 
 	bool enableSpring;
 	bool enableMotor;

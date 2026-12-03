@@ -170,6 +170,38 @@ void b3RevoluteJoint_SetMaxSpringTorque( b3JointId jointId, float torque )
 	base->revoluteJoint.maxSpringTorque = torque;
 }
 
+void b3RevoluteJoint_SetSpringInertia( b3JointId jointId, float inertia )
+{
+	B3_ASSERT( b3IsValidFloat( inertia ) && inertia >= 0.0f );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
+	base->revoluteJoint.springInertia = inertia;
+}
+
+void b3RevoluteJoint_SetSpringTargetSpeed( b3JointId jointId, float speed )
+{
+	B3_ASSERT( b3IsValidFloat( speed ) );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
+	base->revoluteJoint.springTargetSpeed = speed;
+}
+
+float b3RevoluteJoint_GetSpringInertia( b3JointId jointId )
+{
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
+	return base->revoluteJoint.springInertia;
+}
+
+b3RevoluteJointTorques b3RevoluteJoint_GetTorques( b3JointId jointId )
+{
+	b3World* world = b3GetWorld( jointId.world0 );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
+	b3RevoluteJoint* joint = &base->revoluteJoint;
+	b3RevoluteJointTorques t;
+	t.spring = world->inv_h * joint->springImpulse;
+	t.motor = world->inv_h * joint->motorImpulse;
+	t.limit = world->inv_h * ( joint->lowerImpulse - joint->upperImpulse );
+	return t;
+}
+
 float b3RevoluteJoint_GetSpringDampingRatio( b3JointId jointId )
 {
 	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
@@ -326,6 +358,18 @@ void b3PrepareRevoluteJoint( b3JointSim* base, b3StepContext* context )
 	}
 
 	joint->springSoftness = b3MakeSoft( joint->hertz, joint->dampingRatio, context->h );
+	if ( joint->springInertia > 0.0f && joint->hertz > 0.0f && joint->axialMass > 0.0f )
+	{
+		// xLION (PhysX force drive): k = I w^2, c = 2 z I w (N m), I the spring inertia, solved implicitly against the pair's axial
+		// mass: m = (1 / axialMass + gamma)^-1, gamma = 1 / (h (c + h k)); written as a softness so the solve is unchanged
+		float omega = 2.0f * B3_PI * joint->hertz;
+		float k = joint->springInertia * omega * omega, c = 2.0f * joint->dampingRatio * joint->springInertia * omega;
+		float gamma = 1.0f / ( context->h * ( c + context->h * k ) );
+		float mass = 1.0f / ( 1.0f / joint->axialMass + gamma );
+		joint->springSoftness.biasRate = context->h * k * gamma;
+		joint->springSoftness.massScale = mass / joint->axialMass;
+		joint->springSoftness.impulseScale = mass * gamma;
+	}
 	if ( joint->maxSpringTorque > 0.0f ) // (a lowered cap must not re-apply the old impulse at warm start)
 	{
 		float maxImpulse = joint->maxSpringTorque * context->h;
@@ -441,6 +485,10 @@ void b3SolveRevoluteJoint( b3JointSim* base, b3StepContext* context, bool useBia
 			float c = angle - targetAngle;
 
 			float bias = joint->springSoftness.biasRate * c;
+			if ( joint->springTargetSpeed != 0.0f )
+			{
+				bias -= joint->springTargetSpeed; // xLION (PhysX drive velocity): the damper pulls toward the target's speed
+			}
 			float massScale = joint->springSoftness.massScale;
 			float impulseScale = joint->springSoftness.impulseScale;
 

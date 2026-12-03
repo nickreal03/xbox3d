@@ -1,0 +1,200 @@
+// SPDX-FileCopyrightText: 2026 LIONant
+// SPDX-License-Identifier: MIT
+
+// xLION: do the joint springs deliver what xAnimation asks of them inside a chain?
+// A horizontal leg (thigh, shin, foot) on a static hip, every joint a spherical spring to the straight pose, tuned as xAnimation's
+// SetTrackingTargets tunes the ragdoll: K = gain * M g l (M, l: the outboard mass and its centre's distance from the joint), and
+//  - two-body: hertz from K and Ie = 1 / (1 / avg diag I_A + 1 / avg diag I_B), damping ratio sqrt(M l^2 / Ie) (xAnimation today)
+//  - spring inertia: b3SphericalJoint_SetSpringInertia( M l^2 ), hertz from K and M l^2, damping ratio 1 (the same k and c, exact on all axes)
+// A spring that delivers K holds a joint T / K off its target under a static torque T.
+
+#include "test_macros.h"
+
+#include "box3d/box3d.h"
+#include "box3d/math_functions.h"
+
+#include <math.h>
+
+#define LEG_COUNT 3
+#define RAD_TO_DEG ( 180.0f / B3_PI )
+
+typedef struct Leg
+{
+	b3WorldId worldId;
+	b3BodyId bodies[LEG_COUNT];
+	b3JointId joints[LEG_COUNT];
+	float k[LEG_COUNT];
+} Leg;
+
+static const float s_mass[LEG_COUNT] = { 8.0f, 3.5f, 1.0f };
+static const float s_length[LEG_COUNT] = { 0.45f, 0.42f, 0.2f };
+static const float s_half[LEG_COUNT] = { 0.07f, 0.05f, 0.04f };
+
+static float AverageInertia( b3BodyId bodyId )
+{
+	b3Matrix3 i = b3Body_GetMassData( bodyId ).inertia;
+	return ( i.cx.x + i.cy.y + i.cz.z ) / 3.0f;
+}
+
+static Leg CreateLeg( float gain, bool springInertia, bool gravity )
+{
+	Leg leg = { 0 };
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	worldDef.gravity = gravity ? (b3Vec3){ 0.0f, -9.8f, 0.0f } : b3Vec3_zero;
+	leg.worldId = b3CreateWorld( &worldDef );
+
+	b3BodyDef groundDef = b3DefaultBodyDef();
+	b3BodyId groundId = b3CreateBody( leg.worldId, &groundDef );
+
+	float x = 0.0f;
+	for ( int i = 0; i < LEG_COUNT; ++i )
+	{
+		b3BodyDef bodyDef = b3DefaultBodyDef();
+		bodyDef.type = b3_dynamicBody;
+		bodyDef.position = (b3Pos){ x + 0.5f * s_length[i], 1.0f, 0.0f };
+		leg.bodies[i] = b3CreateBody( leg.worldId, &bodyDef );
+
+		float hx = 0.5f * s_length[i], h = s_half[i];
+		b3ShapeDef shapeDef = b3DefaultShapeDef();
+		shapeDef.density = s_mass[i] / ( 8.0f * hx * h * h );
+		b3BoxHull box = b3MakeBoxHull( hx, h, h );
+		b3CreateHullShape( leg.bodies[i], &shapeDef, &box.base );
+		x += s_length[i];
+	}
+
+	for ( int i = 0; i < LEG_COUNT; ++i )
+	{
+		float m = 0.0f, mx = 0.0f, xi = 0.0f;
+		for ( int j = i; j < LEG_COUNT; ++j )
+		{
+			m += s_mass[j];
+			mx += s_mass[j] * ( xi + 0.5f * s_length[j] );
+			xi += s_length[j];
+		}
+		float l = mx / m, chain = m * l * l;
+		float invSum = 1.0f / AverageInertia( leg.bodies[i] ) + ( i > 0 ? 1.0f / AverageInertia( leg.bodies[i - 1] ) : 0.0f );
+		float ie = 1.0f / invSum;
+		leg.k[i] = gain * m * 9.8f * l;
+
+		b3SphericalJointDef def = b3DefaultSphericalJointDef();
+		def.base.bodyIdA = i == 0 ? groundId : leg.bodies[i - 1];
+		def.base.bodyIdB = leg.bodies[i];
+		def.base.localFrameA.p = i == 0 ? (b3Vec3){ 0.0f, 1.0f, 0.0f } : (b3Vec3){ 0.5f * s_length[i - 1], 0.0f, 0.0f };
+		def.base.localFrameB.p = (b3Vec3){ -0.5f * s_length[i], 0.0f, 0.0f };
+		def.enableSpring = true;
+		float inertia = springInertia ? chain : ie;
+		def.hertz = sqrtf( leg.k[i] / inertia ) / ( 2.0f * B3_PI );
+		def.dampingRatio = sqrtf( chain / inertia );
+		def.targetRotation = b3Quat_identity;
+		leg.joints[i] = b3CreateSphericalJoint( leg.worldId, &def );
+		if ( springInertia )
+		{
+			b3SphericalJoint_SetSpringInertia( leg.joints[i], chain );
+		}
+	}
+	return leg;
+}
+
+static b3Quat JointRotation( const Leg* leg, int i )
+{
+	b3Quat qA = i == 0 ? b3Quat_identity : b3Body_GetRotation( leg->bodies[i - 1] );
+	return b3InvMulQuat( qA, b3Body_GetRotation( leg->bodies[i] ) );
+}
+
+// Delivered stiffness / asked, per joint, under gravity (bend) or a torque on the foot about the leg (twist)
+static void StaticRatios( bool springInertia, bool twist, float ratio[LEG_COUNT], float* readback )
+{
+	const float gain = 800.0f, torque = 20.0f;
+	Leg leg = CreateLeg( gain, springInertia, twist == false );
+	for ( int step = 0; step < 240; ++step )
+	{
+		if ( twist )
+		{
+			b3Body_ApplyTorque( leg.bodies[LEG_COUNT - 1], (b3Vec3){ torque, 0.0f, 0.0f }, true );
+		}
+		b3World_Step( leg.worldId, 1.0f / 60.0f, 16 );
+	}
+	for ( int i = 0; i < LEG_COUNT; ++i )
+	{
+		float load = twist ? torque : leg.k[i] / gain; // (M g l)
+		float angle = b3GetQuatAngle( JointRotation( &leg, i ) );
+		ratio[i] = load / ( leg.k[i] * angle );
+	}
+	*readback = b3Length( b3SphericalJoint_GetTorques( leg.joints[1] ).spring ) / ( twist ? torque : leg.k[1] / gain );
+	b3DestroyWorld( leg.worldId );
+}
+
+// RMS knee error (deg) following a knee bend of 0.6 sin(2 pi 1.5 t) rad, gravity off
+static float TrackingRms( bool springInertia, bool targetVelocity )
+{
+	const float gain = 100.0f, amplitude = 0.6f, omega = 2.0f * B3_PI * 1.5f, dt = 1.0f / 60.0f;
+	Leg leg = CreateLeg( gain, springInertia, false );
+	b3Vec3 axisZ = { 0.0f, 0.0f, 1.0f };
+	float sum = 0.0f;
+	int count = 0;
+	for ( int step = 1; step <= 240; ++step )
+	{
+		float t = step * dt;
+		b3SphericalJoint_SetTargetRotation( leg.joints[1], b3MakeQuatFromAxisAngle( axisZ, amplitude * sinf( omega * t ) ) );
+		if ( targetVelocity )
+		{
+			b3SphericalJoint_SetSpringTargetVelocity( leg.joints[1], b3MulSV( amplitude * omega * cosf( omega * t ), axisZ ) );
+		}
+		b3World_Step( leg.worldId, dt, 16 );
+		if ( step > 60 )
+		{
+			b3Quat q = JointRotation( &leg, 1 );
+			float angle = 2.0f * atan2f( q.v.z, q.s ), error = angle - amplitude * sinf( omega * t );
+			sum += error * error;
+			count += 1;
+		}
+	}
+	b3DestroyWorld( leg.worldId );
+	return sqrtf( sum / count ) * RAD_TO_DEG;
+}
+
+static int TestSpringDeliveryInChain( void )
+{
+	for ( int twist = 0; twist < 2; ++twist )
+	{
+		for ( int mode = 0; mode < 2; ++mode )
+		{
+			float r[LEG_COUNT], readback;
+			StaticRatios( mode == 1, twist == 1, r, &readback );
+			printf( "    %s %-14s delivered / asked K: hip %.2f knee %.2f ankle %.2f, knee readback / load %.2f\n", twist ? "twist" : "bend ",
+					mode ? "spring inertia" : "two-body (xA)", r[0], r[1], r[2], readback );
+			ENSURE_SMALL( readback - 1.0f, 0.02f );
+			if ( mode == 1 )
+			{
+				for ( int i = 0; i < LEG_COUNT; ++i )
+				{
+					ENSURE_SMALL( r[i] - 1.0f, 0.05f );
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+static int TestSpringTargetVelocity( void )
+{
+	float rms[2][2];
+	for ( int mode = 0; mode < 2; ++mode )
+	{
+		for ( int v = 0; v < 2; ++v )
+		{
+			rms[mode][v] = TrackingRms( mode == 1, v == 1 );
+		}
+		printf( "    knee tracking rms, %-14s target velocity off %.2f deg, on %.2f deg\n", mode ? "spring inertia" : "two-body (xA)",
+				rms[mode][0], rms[mode][1] );
+		ENSURE( rms[mode][1] < 0.5f * rms[mode][0] );
+	}
+	return 0;
+}
+
+int JointDriveTest( void )
+{
+	RUN_SUBTEST( TestSpringDeliveryInChain );
+	RUN_SUBTEST( TestSpringTargetVelocity );
+	return 0;
+}

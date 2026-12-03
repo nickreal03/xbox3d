@@ -18,6 +18,7 @@ set(BOX3D_TEST_FILES
     test_hull.c
     test_id.c
     test_joint.c
+    test_joint_drive.c
     test_large_world.c
     test_macros.h
     test_manifold.c

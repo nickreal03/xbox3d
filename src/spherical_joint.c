@@ -197,6 +197,41 @@ void b3SphericalJoint_SetMaxSpringTorque( b3JointId jointId, float torque )
 	base->sphericalJoint.maxSpringTorque = torque;
 }
 
+void b3SphericalJoint_SetSpringInertia( b3JointId jointId, float inertia )
+{
+	B3_ASSERT( b3IsValidFloat( inertia ) && inertia >= 0.0f );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
+	base->sphericalJoint.springInertia = inertia;
+}
+
+void b3SphericalJoint_SetSpringTargetVelocity( b3JointId jointId, b3Vec3 velocity )
+{
+	B3_ASSERT( b3IsValidVec3( velocity ) );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
+	base->sphericalJoint.springTargetVelocity = velocity;
+	base->sphericalJoint.hasSpringTargetVelocity = velocity.x != 0.0f || velocity.y != 0.0f || velocity.z != 0.0f;
+}
+
+float b3SphericalJoint_GetSpringInertia( b3JointId jointId )
+{
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
+	return base->sphericalJoint.springInertia;
+}
+
+b3SphericalJointTorques b3SphericalJoint_GetTorques( b3JointId jointId )
+{
+	b3World* world = b3GetWorld( jointId.world0 );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
+	b3SphericalJoint* joint = &base->sphericalJoint;
+	b3SphericalJointTorques t;
+	t.spring = b3MulSV( world->inv_h, joint->springImpulse );
+	t.motor = b3MulSV( world->inv_h, joint->motorImpulse );
+	t.drive = b3MulSV( world->inv_h, joint->driveImpulse );
+	b3Vec3 limit = b3MulSV( -joint->swingImpulse, joint->swingAxis );
+	t.limit = b3MulSV( world->inv_h, b3MulAdd( limit, joint->lowerTwistImpulse - joint->upperTwistImpulse, joint->twistJacobian ) );
+	return t;
+}
+
 float b3SphericalJoint_GetSpringDampingRatio( b3JointId jointId )
 {
 	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
@@ -524,6 +559,22 @@ void b3PrepareSphericalJoint( b3JointSim* base, b3StepContext* context )
 	}
 
 	joint->springSoftness = b3MakeSoft( joint->hertz, joint->dampingRatio, context->h );
+	if ( joint->springInertia > 0.0f && joint->hertz > 0.0f && base->fixedRotation == false )
+	{
+		// xLION (PhysX force drive): stiffness k = I w^2 and damping c = 2 z I w in N m, I the spring inertia (the chain the joint
+		// moves), solved implicitly against the pair's real inertia: impulse = -M (cdot + h k gamma C + gamma acc),
+		// gamma = 1 / (h (c + h k)), M = (invI_A + invI_B + gamma)^-1. With I = the pair's rotation mass this is b3MakeSoft.
+		float omega = 2.0f * B3_PI * joint->hertz;
+		float k = joint->springInertia * omega * omega, c = 2.0f * joint->dampingRatio * joint->springInertia * omega;
+		float gamma = 1.0f / ( context->h * ( c + context->h * k ) );
+		b3Matrix3 soft = invInertiaSum;
+		soft.cx.x += gamma;
+		soft.cy.y += gamma;
+		soft.cz.z += gamma;
+		joint->springMass = b3InvertMatrix( soft );
+		joint->springGamma = gamma;
+		joint->springSoftness.biasRate = context->h * k * gamma;
+	}
 	if ( joint->maxSpringTorque > 0.0f ) // (a lowered cap must not re-apply the old impulse at warm start)
 	{
 		float length = b3Length( joint->springImpulse ), maxImpulse = joint->maxSpringTorque * context->h;
@@ -646,11 +697,24 @@ void b3SolveSphericalJoint( b3JointSim* base, b3StepContext* context, bool useBi
 			b3Vec3 c = b3Neg( b3RotateVector( quatA, deltaRotation ) );
 
 			b3Vec3 bias = b3MulSV( joint->springSoftness.biasRate, c );
+			if ( joint->hasSpringTargetVelocity )
+			{
+				// xLION (PhysX drive velocity): the damper pulls toward the target's relative spin, not toward rest
+				bias = b3Sub( bias, b3RotateVector( quatA, joint->springTargetVelocity ) );
+			}
 			float massScale = joint->springSoftness.massScale;
 			float impulseScale = joint->springSoftness.impulseScale;
 
-			b3Vec3 impulse = b3MulSub( b3MulSV( -massScale, b3MulMV( joint->rotationMass, b3Add( cdot, bias ) ) ),
-									   impulseScale, joint->springImpulse );
+			b3Vec3 impulse;
+			if ( joint->springInertia > 0.0f )
+			{
+				impulse = b3Neg( b3MulMV( joint->springMass, b3MulAdd( b3Add( cdot, bias ), joint->springGamma, joint->springImpulse ) ) );
+			}
+			else
+			{
+				impulse = b3MulSub( b3MulSV( -massScale, b3MulMV( joint->rotationMass, b3Add( cdot, bias ) ) ), impulseScale,
+									joint->springImpulse );
+			}
 			if ( joint->maxSpringTorque > 0.0f )
 			{
 				b3Vec3 newImpulse = b3Add( joint->springImpulse, impulse );

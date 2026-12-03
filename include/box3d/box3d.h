@@ -1485,6 +1485,15 @@ B3_API void b3RevoluteJoint_SetSpringDampingRatio( b3JointId jointId, float damp
 /// xLION R211: cap the spring's torque, N m (0: no cap, the default). The accumulated spring impulse is clamped to maxTorque x the sub-step,
 /// at warm start too: a capped spring yields to contacts instead of pushing a body through them.
 B3_API void b3RevoluteJoint_SetMaxSpringTorque( b3JointId jointId, float torque );
+/// xLION: the inertia (kg m^2) the spring's hertz and damping ratio are realized against, e.g. the chain the joint moves (M l^2):
+/// stiffness I w^2 and damping 2 z I w in N m, solved implicitly (PhysX force drive). 0 (the default): the joint's two bodies, as before.
+B3_API void b3RevoluteJoint_SetSpringInertia( b3JointId jointId, float inertia );
+B3_API float b3RevoluteJoint_GetSpringInertia( b3JointId jointId );
+/// xLION (PhysX drive velocity): the target angle's speed, rad/s; the spring's damper pulls toward it instead of toward rest
+/// (torque = k (target - angle) + c (speed - joint speed)). 0 (the default): as before.
+B3_API void b3RevoluteJoint_SetSpringTargetSpeed( b3JointId jointId, float speed );
+/// xLION: the spring, motor and limit torques of the last sub-step (debug readback)
+B3_API b3RevoluteJointTorques b3RevoluteJoint_GetTorques( b3JointId jointId );
 
 /// Get the revolute joint spring damping ratio, non-dimensional
 B3_API float b3RevoluteJoint_GetSpringDampingRatio( b3JointId jointId );
@@ -1598,6 +1607,15 @@ B3_API float b3SphericalJoint_GetSpringHertz( b3JointId jointId );
 B3_API void b3SphericalJoint_SetSpringDampingRatio( b3JointId jointId, float dampingRatio );
 /// xLION R211: cap the spring's torque (the magnitude of the vector), N m (0: no cap, the default); clamped per sub-step and at warm start.
 B3_API void b3SphericalJoint_SetMaxSpringTorque( b3JointId jointId, float torque );
+/// xLION: the inertia (kg m^2) the spring's hertz and damping ratio are realized against, e.g. the chain the joint moves (M l^2):
+/// stiffness I w^2 and damping 2 z I w in N m, solved implicitly (PhysX force drive). 0 (the default): the joint's two bodies, as before.
+B3_API void b3SphericalJoint_SetSpringInertia( b3JointId jointId, float inertia );
+B3_API float b3SphericalJoint_GetSpringInertia( b3JointId jointId );
+/// xLION (PhysX drive velocity): the target's relative angular velocity (B vs A) in joint frame A, rad/s; the spring's damper pulls
+/// toward it instead of toward rest. Zero (the default): as before.
+B3_API void b3SphericalJoint_SetSpringTargetVelocity( b3JointId jointId, b3Vec3 velocity );
+/// xLION: the spring, motor, drive and limit torques of the last sub-step on body B, world frame (debug readback)
+B3_API b3SphericalJointTorques b3SphericalJoint_GetTorques( b3JointId jointId );
 
 /// Get the spherical joint spring damping ratio, non-dimensional
 B3_API float b3SphericalJoint_GetSpringDampingRatio( b3JointId jointId );

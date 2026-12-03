@@ -41,6 +41,7 @@ extern int HeightFieldTest( void );
 extern int HullTest( void );
 extern int IdTest( void );
 extern int JointTest( void );
+extern int JointDriveTest( void );
 extern int LargeWorldTest( void );
 extern int ManifoldTest( void );
 extern int MathTest( void );
@@ -119,6 +120,7 @@ int main( int argc, char** argv )
 	MAYBE_RUN_TEST( HullTest );
 	MAYBE_RUN_TEST( IdTest );
 	MAYBE_RUN_TEST( JointTest );
+	MAYBE_RUN_TEST( JointDriveTest );
 	MAYBE_RUN_TEST( LargeWorldTest );
 	MAYBE_RUN_TEST( ManifoldTest );
 	MAYBE_RUN_TEST( MathTest );

@@ -891,6 +891,18 @@ typedef struct b3RevoluteJointDef
 /// @ingroup revolute_joint
 B3_API b3RevoluteJointDef b3DefaultRevoluteJointDef( void );
 
+/// xLION: the torques a revolute joint applied to body B in the last sub-step (impulse / sub-step), N m about the joint axis
+typedef struct b3RevoluteJointTorques
+{
+	float spring, motor, limit;
+} b3RevoluteJointTorques;
+
+/// xLION: the torques a spherical joint applied to body B in the last sub-step (impulse / sub-step), N m, world frame
+typedef struct b3SphericalJointTorques
+{
+	b3Vec3 spring, motor, drive, limit;
+} b3SphericalJointTorques;
+
 /// Spherical joint definition. A point on body B is fixed to a point on body A.
 /// Allows rotation about the shared point.
 /// @ingroup spherical_joint
