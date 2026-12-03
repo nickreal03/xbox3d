@@ -868,8 +868,146 @@ static int TestFootSinkUnderLoad( void )
 	return 0;
 }
 
+// Two-way (Tomas 15:51Z: "the environment should also react realistically based on the character"): a powered leg under a kinematic
+// hip kicks a box on the floor (hip swing 0 -> 0.9 rad in 0.25 s, the knee held straight). The box's response must come from the leg's
+// real mass and capped muscles: a light box flies, a heavy box barely moves, the push never beats the muscles.
+// mode 0: springs capped at 3 M g l; 1: springs uncapped; 2: uncapped + PuppetMaster's pin (every leg body's velocity set to its target's)
+static void KickBox( float boxMass, int mode, float* moveCm, float* peakForce )
+{
+	const float dt = 1.0f / 60.0f, gain = 800.0f, hipY = 0.95f;
+	const float lengths[2] = { 0.45f, 0.42f }, masses[3] = { 8.0f, 3.5f, 1.0f };
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	b3WorldId worldId = b3CreateWorld( &worldDef );
+	b3BodyDef floorDef = b3DefaultBodyDef();
+	floorDef.position = (b3Pos){ 0.0f, -0.5f, 0.0f };
+	b3BodyId floorId = b3CreateBody( worldId, &floorDef );
+	b3ShapeDef shapeDef = b3DefaultShapeDef();
+	b3BoxHull floorBox = b3MakeBoxHull( 5.0f, 0.5f, 5.0f );
+	b3CreateHullShape( floorId, &shapeDef, &floorBox.base );
+
+	b3BodyDef boxDef = b3DefaultBodyDef();
+	boxDef.type = b3_dynamicBody;
+	boxDef.position = (b3Pos){ 0.42f, 0.15f, 0.0f };
+	b3BodyId boxId = b3CreateBody( worldId, &boxDef );
+	b3ShapeDef boxShape = b3DefaultShapeDef();
+	boxShape.density = boxMass / ( 0.3f * 0.3f * 0.3f );
+	b3BoxHull box = b3MakeCubeHull( 0.15f );
+	b3CreateHullShape( boxId, &boxShape, &box.base );
+
+	b3BodyDef hipDef = b3DefaultBodyDef();
+	hipDef.type = b3_kinematicBody;
+	hipDef.position = (b3Pos){ 0.0f, hipY, 0.0f };
+	b3BodyId hipId = b3CreateBody( worldId, &hipDef );
+
+	// rest offsets of each body's origin from the hip (the leg straight down; the foot forward of the ankle)
+	const b3Vec3 offsets[3] = { { 0.0f, -0.225f, 0.0f }, { 0.0f, -0.66f, 0.0f }, { 0.05f, -0.91f, 0.0f } };
+	b3BodyId bodies[3];
+	b3JointId joints[3];
+	for ( int i = 0; i < 3; ++i )
+	{
+		b3BodyDef def = b3DefaultBodyDef();
+		def.type = b3_dynamicBody;
+		def.position = (b3Pos){ offsets[i].x, hipY + offsets[i].y, 0.0f };
+		bodies[i] = b3CreateBody( worldId, &def );
+		b3BoxHull hull = i < 2 ? b3MakeBoxHull( 0.05f, 0.5f * lengths[i], 0.05f ) : b3MakeBoxHull( 0.12f, 0.03f, 0.05f );
+		b3ShapeDef s = b3DefaultShapeDef();
+		s.density = masses[i] / ( i < 2 ? 8.0f * 0.05f * 0.5f * lengths[i] * 0.05f : 8.0f * 0.12f * 0.03f * 0.05f );
+		b3CreateHullShape( bodies[i], &s, &hull.base );
+	}
+	for ( int i = 0; i < 3; ++i )
+	{
+		float m = 0.0f;
+		for ( int j = i; j < 3; ++j )
+		{
+			m += masses[j];
+		}
+		float l = i == 0 ? 0.5f : ( i == 1 ? 0.3f : 0.06f ), k = gain * m * 9.8f * l, chain = m * l * l;
+		b3SphericalJointDef def = b3DefaultSphericalJointDef();
+		def.base.bodyIdA = i == 0 ? hipId : bodies[i - 1];
+		def.base.bodyIdB = bodies[i];
+		def.base.localFrameA.p = i == 0 ? b3Vec3_zero : (b3Vec3){ 0.0f, -0.5f * lengths[i - 1], 0.0f };
+		def.base.localFrameB.p = i < 2 ? (b3Vec3){ 0.0f, 0.5f * lengths[i], 0.0f } : (b3Vec3){ -0.05f, 0.04f, 0.0f };
+		def.enableSpring = true;
+		def.hertz = sqrtf( k / chain ) / ( 2.0f * B3_PI );
+		def.dampingRatio = 1.0f;
+		joints[i] = b3CreateSphericalJoint( worldId, &def );
+		b3SphericalJoint_SetSpringInertia( joints[i], chain );
+		if ( mode == 0 )
+		{
+			b3SphericalJoint_SetMaxSpringTorque( joints[i], 3.0f * m * 9.8f * l );
+		}
+	}
+
+	*peakForce = 0.0f;
+	b3Vec3 axisZ = { 0.0f, 0.0f, 1.0f };
+	for ( int step = 1; step <= 60; ++step )
+	{
+		float t = step * dt, angle = 0.9f * b3MinFloat( 1.0f, t / 0.25f ), speed = t < 0.25f ? 0.9f / 0.25f : 0.0f;
+		b3Quat q = b3MakeQuatFromAxisAngle( axisZ, angle );
+		b3SphericalJoint_SetTargetRotation( joints[0], q );
+		b3SphericalJoint_SetSpringTargetVelocity( joints[0], b3MulSV( speed, axisZ ) );
+		if ( mode == 2 )
+		{
+			// PuppetMaster's pin, weight 1: each body's velocity becomes its target's plus the offset closed in one step, gravity cancelled
+			for ( int i = 0; i < 3; ++i )
+			{
+				b3Vec3 target = b3RotateVector( q, offsets[i] );
+				b3Vec3 targetVel = b3Cross( b3MulSV( speed, axisZ ), target );
+				b3Pos p = b3Body_GetPosition( bodies[i] );
+				b3Vec3 offset = { target.x - (float)p.x, hipY + target.y - (float)p.y, target.z - (float)p.z };
+				b3Vec3 v = b3MulAdd( targetVel, 1.0f / dt, offset );
+				v.y += 9.8f * dt;
+				b3Body_SetLinearVelocity( bodies[i], v );
+			}
+		}
+		b3World_Step( worldId, dt, 16 );
+		b3ContactData data[8];
+		int n = b3Body_GetContactData( boxId, data, 8 );
+		float push = 0.0f;
+		for ( int c = 0; c < n; ++c )
+		{
+			b3BodyId a = b3Shape_GetBody( data[c].shapeIdA ), b = b3Shape_GetBody( data[c].shapeIdB );
+			if ( B3_ID_EQUALS( a, floorId ) || B3_ID_EQUALS( b, floorId ) )
+			{
+				continue;
+			}
+			for ( int mi = 0; mi < data[c].manifoldCount; ++mi )
+			{
+				for ( int p = 0; p < data[c].manifolds[mi].pointCount; ++p )
+				{
+					push += data[c].manifolds[mi].points[p].totalNormalImpulse / dt;
+				}
+			}
+		}
+		*peakForce = b3MaxFloat( *peakForce, push );
+	}
+	b3Pos p = b3Body_GetPosition( boxId );
+	*moveCm = 100.0f * ( (float)p.x - 0.42f );
+	b3DestroyWorld( worldId );
+}
+
+static int TestKickBox( void )
+{
+	const float boxes[2] = { 2.0f, 200.0f };
+	float move[3][2], force[3][2];
+	for ( int mode = 0; mode < 3; ++mode )
+	{
+		for ( int b = 0; b < 2; ++b )
+		{
+			KickBox( boxes[b], mode, &move[mode][b], &force[mode][b] );
+		}
+		printf( "    kick, %-28s: 2 kg box moves %6.1f cm (peak push %5.0f N), 200 kg box %6.2f cm (peak push %6.0f N)\n",
+				mode == 0 ? "capped muscles (3 M g l)" : ( mode == 1 ? "uncapped springs" : "uncapped + PuppetMaster pin" ), move[mode][0],
+				force[mode][0], move[mode][1], force[mode][1] );
+	}
+	// capped muscles: the light box flies, the heavy one stays; uncapped (and the pin) shove 200 kg metres
+	ENSURE( move[0][0] > 50.0f && move[0][1] < 1.0f && move[1][1] > 50.0f );
+	return 0;
+}
+
 int JointDriveTest( void )
 {
+	RUN_SUBTEST( TestKickBox );
 	RUN_SUBTEST( TestStackStillStill );
 	RUN_SUBTEST( TestFootSinkUnderLoad );
 	RUN_SUBTEST( TestSpringInertiaAxes );
