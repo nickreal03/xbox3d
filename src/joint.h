@@ -250,8 +250,10 @@ typedef struct b3SphericalJoint
 	float swingMass;
 	float twistMass;
 	b3Softness springSoftness;
-	b3Matrix3 springMass; // springInertia > 0: (invI_A + invI_B + gamma 1)^-1, the implicit spring's effective mass
-	float springGamma;
+	b3Matrix3 springMass;  // springInertia > 0: (invI_A + invI_B + Gamma)^-1, the implicit spring's effective mass
+	b3Matrix3 springGamma; // per axis of frame A: 1 / (h (c_i + h k_i)), in world
+	b3Matrix3 springBias;  // per axis of frame A: h k_i gamma_i, in world
+	b3Vec3 springInertiaAxes; // the spring inertia per axis of joint frame A (z: twist); springInertia: their max (> 0: on)
 	b3Vec3 springTargetVelocity; // xLION: the target's relative angular velocity (B vs A) in joint frame A, rad/s
 	b3Vec3 springFeedForward;	 // xLION: a constant torque on B in joint frame A, N m, solved in the spring's row (inside its cap)
 	float springTorqueSpeedSlope; // xLION: the cap drops by this many N m per rad/s of joint speed

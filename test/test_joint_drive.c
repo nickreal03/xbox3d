@@ -140,6 +140,43 @@ static void StaticRatios( bool springInertia, bool twist, float ratio[LEG_COUNT]
 	b3DestroyWorld( leg.worldId );
 }
 
+// Per-axis spring inertia: the leg lies along frame A's x, so x is its twist here; (I / 4, I, I) must give a quarter of K in twist and
+// all of it in bend
+static int TestSpringInertiaAxes( void )
+{
+	for ( int twist = 0; twist < 2; ++twist )
+	{
+		const float gain = 800.0f, torque = 20.0f;
+		Leg leg = CreateLeg( gain, true, twist == 0 );
+		for ( int i = 0; i < LEG_COUNT; ++i )
+		{
+			b3SphericalJoint_SetSpringInertiaAxes( leg.joints[i], (b3Vec3){ 0.25f * leg.chain[i], leg.chain[i], leg.chain[i] } );
+		}
+		for ( int step = 0; step < 240; ++step )
+		{
+			if ( twist )
+			{
+				b3Body_ApplyTorque( leg.bodies[LEG_COUNT - 1], (b3Vec3){ torque, 0.0f, 0.0f }, true );
+			}
+			b3World_Step( leg.worldId, 1.0f / 60.0f, 16 );
+		}
+		float r[LEG_COUNT];
+		for ( int i = 0; i < LEG_COUNT; ++i )
+		{
+			float load = twist ? torque : leg.k[i] / gain;
+			r[i] = load / ( leg.k[i] * b3GetQuatAngle( JointRotation( &leg, i ) ) );
+		}
+		printf( "    spring inertia axes (I/4 twist, I bend), %s: delivered / asked K hip %.2f knee %.2f ankle %.2f\n", twist ? "twist" : "bend ",
+				r[0], r[1], r[2] );
+		b3DestroyWorld( leg.worldId );
+		for ( int i = 0; i < LEG_COUNT; ++i )
+		{
+			ENSURE_SMALL( r[i] - ( twist ? 0.25f : 1.0f ), 0.05f );
+		}
+	}
+	return 0;
+}
+
 // RMS knee error (deg) following a knee bend of 0.6 sin(2 pi 1.5 t) rad, gravity off
 static float TrackingRms( bool springInertia, bool targetVelocity )
 {
@@ -697,6 +734,7 @@ static int TestFootLanding( void )
 
 int JointDriveTest( void )
 {
+	RUN_SUBTEST( TestSpringInertiaAxes );
 	RUN_SUBTEST( TestBlockedStance );
 	RUN_SUBTEST( TestOneActuator );
 	RUN_SUBTEST( TestFootLanding );

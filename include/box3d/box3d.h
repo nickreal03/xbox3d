@@ -1615,6 +1615,9 @@ B3_API void b3SphericalJoint_SetMaxSpringTorque( b3JointId jointId, float torque
 /// stiffness I w^2 and damping 2 z I w in N m, solved implicitly (PhysX force drive). 0 (the default): the joint's two bodies, as before.
 B3_API void b3SphericalJoint_SetSpringInertia( b3JointId jointId, float inertia );
 B3_API float b3SphericalJoint_GetSpringInertia( b3JointId jointId );
+/// xLION: the spring inertia per axis of joint frame A (x, y: bend; z: the cone/twist axis), kg m^2: stiffness and damping per axis
+/// (e.g. a softer twist). An axis at 0 has no spring. SetSpringInertia( I ) is ( I, I, I ).
+B3_API void b3SphericalJoint_SetSpringInertiaAxes( b3JointId jointId, b3Vec3 inertia );
 /// xLION (PhysX drive velocity): the target's relative angular velocity (B vs A) in joint frame A, rad/s; the spring's damper pulls
 /// toward it instead of toward rest. Zero (the default): as before.
 B3_API void b3SphericalJoint_SetSpringTargetVelocity( b3JointId jointId, b3Vec3 velocity );
