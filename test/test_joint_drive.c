@@ -192,9 +192,67 @@ static int TestSpringTargetVelocity( void )
 	return 0;
 }
 
+// Gravity compensation: each joint's feed-forward = its outboard gravity torque M g l about z; the springs then hold the leg on target
+static int TestSpringFeedForward( void )
+{
+	for ( int mode = 0; mode < 2; ++mode )
+	{
+		const float gain = 100.0f;
+		Leg leg = CreateLeg( gain, mode == 1, true );
+		for ( int i = 0; i < LEG_COUNT; ++i )
+		{
+			b3SphericalJoint_SetSpringFeedForward( leg.joints[i], (b3Vec3){ 0.0f, 0.0f, leg.k[i] / gain } );
+		}
+		for ( int step = 0; step < 240; ++step )
+		{
+			b3World_Step( leg.worldId, 1.0f / 60.0f, 16 );
+		}
+		float e[LEG_COUNT];
+		for ( int i = 0; i < LEG_COUNT; ++i )
+		{
+			e[i] = b3GetQuatAngle( JointRotation( &leg, i ) ) * RAD_TO_DEG;
+		}
+		printf( "    gravity feed-forward, %-14s error hip %.3f knee %.3f ankle %.3f deg (without: %.3f)\n", mode ? "spring inertia" : "two-body (xA)",
+				e[0], e[1], e[2], RAD_TO_DEG / gain );
+		for ( int i = 0; i < LEG_COUNT; ++i )
+		{
+			ENSURE( e[i] < 0.05f * RAD_TO_DEG / gain );
+		}
+		b3DestroyWorld( leg.worldId );
+	}
+	return 0;
+}
+
+// Speed-dependent cap: while the knee swings, the spring's torque stays under cap - slope |relative speed|
+static int TestSpringTorqueSpeedSlope( void )
+{
+	const float cap = 40.0f, slope = 8.0f, dt = 1.0f / 60.0f;
+	Leg leg = CreateLeg( 100.0f, true, false );
+	b3SphericalJoint_SetMaxSpringTorque( leg.joints[1], cap );
+	b3SphericalJoint_SetSpringTorqueSpeedSlope( leg.joints[1], slope );
+	float worst = 0.0f, peak = 0.0f;
+	for ( int step = 1; step <= 120; ++step )
+	{
+		float sign = ( step / 30 ) % 2 ? 1.0f : -1.0f;
+		b3SphericalJoint_SetTargetRotation( leg.joints[1], b3MakeQuatFromAxisAngle( (b3Vec3){ 0.0f, 0.0f, 1.0f }, sign ) );
+		b3World_Step( leg.worldId, dt, 16 );
+		float speed = b3Length( b3Sub( b3Body_GetAngularVelocity( leg.bodies[1] ), b3Body_GetAngularVelocity( leg.bodies[0] ) ) );
+		float torque = b3Length( b3SphericalJoint_GetTorques( leg.joints[1] ).spring );
+		worst = b3MaxFloat( worst, torque - b3MaxFloat( 0.0f, cap - slope * speed ) );
+		peak = b3MaxFloat( peak, speed );
+	}
+	printf( "    speed cap: peak speed %.1f rad/s, worst torque over the envelope %.2f N m\n", peak, worst );
+	b3DestroyWorld( leg.worldId );
+	ENSURE( peak > 2.0f );
+	ENSURE( worst < 0.05f * cap );
+	return 0;
+}
+
 int JointDriveTest( void )
 {
 	RUN_SUBTEST( TestSpringDeliveryInChain );
 	RUN_SUBTEST( TestSpringTargetVelocity );
+	RUN_SUBTEST( TestSpringFeedForward );
+	RUN_SUBTEST( TestSpringTorqueSpeedSlope );
 	return 0;
 }

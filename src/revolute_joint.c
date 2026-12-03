@@ -184,6 +184,20 @@ void b3RevoluteJoint_SetSpringTargetSpeed( b3JointId jointId, float speed )
 	base->revoluteJoint.springTargetSpeed = speed;
 }
 
+void b3RevoluteJoint_SetSpringFeedForward( b3JointId jointId, float torque )
+{
+	B3_ASSERT( b3IsValidFloat( torque ) );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
+	base->revoluteJoint.springFeedForward = torque;
+}
+
+void b3RevoluteJoint_SetSpringTorqueSpeedSlope( b3JointId jointId, float slope )
+{
+	B3_ASSERT( b3IsValidFloat( slope ) && slope >= 0.0f );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
+	base->revoluteJoint.springTorqueSpeedSlope = slope;
+}
+
 float b3RevoluteJoint_GetSpringInertia( b3JointId jointId )
 {
 	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
@@ -491,11 +505,21 @@ void b3SolveRevoluteJoint( b3JointSim* base, b3StepContext* context, bool useBia
 			}
 			float massScale = joint->springSoftness.massScale;
 			float impulseScale = joint->springSoftness.impulseScale;
+			if ( joint->springFeedForward != 0.0f && massScale > 0.0f )
+			{
+				// xLION (PhysX joint force): a constant torque inside the spring's implicit row and cap; gamma = impulseScale / (massScale m)
+				bias -= impulseScale / ( massScale * joint->axialMass ) * context->h * joint->springFeedForward;
+			}
 
 			float deltaImpulse = -massScale * joint->axialMass * ( axialCdot + bias ) - impulseScale * joint->springImpulse;
 			if ( joint->maxSpringTorque > 0.0f )
 			{
-				float maxImpulse = joint->maxSpringTorque * context->h;
+				float maxTorque = joint->maxSpringTorque;
+				if ( joint->springTorqueSpeedSlope > 0.0f )
+				{
+					maxTorque = b3MaxFloat( 0.0f, maxTorque - joint->springTorqueSpeedSlope * b3AbsFloat( b3Dot( b3Sub( wB, wA ), axis ) ) );
+				}
+				float maxImpulse = maxTorque * context->h;
 				float newImpulse = b3ClampFloat( joint->springImpulse + deltaImpulse, -maxImpulse, maxImpulse );
 				deltaImpulse = newImpulse - joint->springImpulse;
 			}

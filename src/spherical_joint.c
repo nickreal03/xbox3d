@@ -212,6 +212,21 @@ void b3SphericalJoint_SetSpringTargetVelocity( b3JointId jointId, b3Vec3 velocit
 	base->sphericalJoint.hasSpringTargetVelocity = velocity.x != 0.0f || velocity.y != 0.0f || velocity.z != 0.0f;
 }
 
+void b3SphericalJoint_SetSpringFeedForward( b3JointId jointId, b3Vec3 torque )
+{
+	B3_ASSERT( b3IsValidVec3( torque ) );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
+	base->sphericalJoint.springFeedForward = torque;
+	base->sphericalJoint.hasSpringFeedForward = torque.x != 0.0f || torque.y != 0.0f || torque.z != 0.0f;
+}
+
+void b3SphericalJoint_SetSpringTorqueSpeedSlope( b3JointId jointId, float slope )
+{
+	B3_ASSERT( b3IsValidFloat( slope ) && slope >= 0.0f );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
+	base->sphericalJoint.springTorqueSpeedSlope = slope;
+}
+
 float b3SphericalJoint_GetSpringInertia( b3JointId jointId )
 {
 	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
@@ -704,6 +719,20 @@ void b3SolveSphericalJoint( b3JointSim* base, b3StepContext* context, bool useBi
 			}
 			float massScale = joint->springSoftness.massScale;
 			float impulseScale = joint->springSoftness.impulseScale;
+			if ( joint->hasSpringFeedForward )
+			{
+				// xLION (PhysX joint force / gravity compensation): a constant torque inside the spring's implicit row (so inside its cap):
+				// impulse = -M (cdot + bias + gamma (acc - h tau)); the legacy spring's gamma is invI_sum impulseScale / massScale
+				b3Vec3 ff = b3MulSV( context->h, b3RotateVector( quatA, joint->springFeedForward ) );
+				if ( joint->springInertia > 0.0f )
+				{
+					bias = b3MulSub( bias, joint->springGamma, ff );
+				}
+				else if ( massScale > 0.0f )
+				{
+					bias = b3MulSub( bias, impulseScale / massScale, b3MulMV( invInertiaSum, ff ) );
+				}
+			}
 
 			b3Vec3 impulse;
 			if ( joint->springInertia > 0.0f )
@@ -718,7 +747,13 @@ void b3SolveSphericalJoint( b3JointSim* base, b3StepContext* context, bool useBi
 			if ( joint->maxSpringTorque > 0.0f )
 			{
 				b3Vec3 newImpulse = b3Add( joint->springImpulse, impulse );
-				float length = b3Length( newImpulse ), maxImpulse = joint->maxSpringTorque * context->h;
+				float maxTorque = joint->maxSpringTorque;
+				if ( joint->springTorqueSpeedSlope > 0.0f )
+				{
+					// xLION (PhysX performance envelope): a muscle gives less torque the faster the joint turns
+					maxTorque = b3MaxFloat( 0.0f, maxTorque - joint->springTorqueSpeedSlope * b3Length( b3Sub( wB, wA ) ) );
+				}
+				float length = b3Length( newImpulse ), maxImpulse = maxTorque * context->h;
 				if ( length > maxImpulse )
 				{
 					newImpulse = b3MulSV( maxImpulse / length, newImpulse );

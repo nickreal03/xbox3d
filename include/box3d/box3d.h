@@ -1492,6 +1492,10 @@ B3_API float b3RevoluteJoint_GetSpringInertia( b3JointId jointId );
 /// xLION (PhysX drive velocity): the target angle's speed, rad/s; the spring's damper pulls toward it instead of toward rest
 /// (torque = k (target - angle) + c (speed - joint speed)). 0 (the default): as before.
 B3_API void b3RevoluteJoint_SetSpringTargetSpeed( b3JointId jointId, float speed );
+/// xLION (PhysX joint force, e.g. gravity compensation): a constant torque about the axis, N m, inside the spring's row and cap. 0: as before.
+B3_API void b3RevoluteJoint_SetSpringFeedForward( b3JointId jointId, float torque );
+/// xLION (PhysX performance envelope): the spring cap drops by slope N m per rad/s of joint speed. 0 (the default): a flat cap.
+B3_API void b3RevoluteJoint_SetSpringTorqueSpeedSlope( b3JointId jointId, float slope );
 /// xLION: the spring, motor and limit torques of the last sub-step (debug readback)
 B3_API b3RevoluteJointTorques b3RevoluteJoint_GetTorques( b3JointId jointId );
 
@@ -1614,6 +1618,12 @@ B3_API float b3SphericalJoint_GetSpringInertia( b3JointId jointId );
 /// xLION (PhysX drive velocity): the target's relative angular velocity (B vs A) in joint frame A, rad/s; the spring's damper pulls
 /// toward it instead of toward rest. Zero (the default): as before.
 B3_API void b3SphericalJoint_SetSpringTargetVelocity( b3JointId jointId, b3Vec3 velocity );
+/// xLION (PhysX joint force, e.g. gravity compensation): a constant torque on body B in joint frame A, N m, solved inside the spring's
+/// implicit row, so it shares the spring's cap. Needs the spring enabled. Zero (the default): as before.
+B3_API void b3SphericalJoint_SetSpringFeedForward( b3JointId jointId, b3Vec3 torque );
+/// xLION (PhysX performance envelope): with a spring cap, the cap drops by slope N m per rad/s of the joint's relative speed (a muscle's
+/// torque-speed curve). 0 (the default): a flat cap.
+B3_API void b3SphericalJoint_SetSpringTorqueSpeedSlope( b3JointId jointId, float slope );
 /// xLION: the spring, motor, drive and limit torques of the last sub-step on body B, world frame (debug readback)
 B3_API b3SphericalJointTorques b3SphericalJoint_GetTorques( b3JointId jointId );
 
