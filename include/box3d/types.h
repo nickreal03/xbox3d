@@ -162,6 +162,11 @@ typedef struct b3WorldDef
 	/// Capped at 1/8 of the sub-step rate. xLION default: FLT_MAX, i.e. the cap (30 Hz at 4 sub-steps of 60 Hz, 120 Hz at 16).
 	float contactHertz;
 
+	/// Joint mass conditioning (Unreal Chaos' MinParentMassRatio / MaxInertiaRatio): in spherical and revolute joints the lighter of two
+	/// dynamic bodies is solved as if it were no lighter than the heavier one / jointMassRatio (mass and inertia scaled together), so a
+	/// light end body (a foot, a hand) is not thrown by its heavy chain. Not momentum-exact (as in Chaos). 0 or <= 1: off (the default).
+	float jointMassRatio;
+
 	/// Contact bounciness. Non-dimensional. You can speed up overlap recovery by decreasing this with
 	/// the trade-off that overlap resolution becomes more energetic.
 	float contactDampingRatio;

@@ -241,6 +241,7 @@ typedef struct b3World
 	float isotropicInertiaTolerance;
 	float contactSpeed;
 	float contactHertz;
+	float jointMassRatio;
 	float contactDampingRatio;
 	float contactRecycleDistance;
 

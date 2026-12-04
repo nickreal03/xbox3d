@@ -25,6 +25,7 @@ b3WorldDef b3DefaultWorldDef( void )
 	// 120 Hz at 16): Box3D's soft contact is a spring against the contact's own mass, so a light foot under a heavy body sank
 	// load / (m_foot w^2) - 3.4 mm at 31:1 with 16 sub-steps at the old 30 Hz, 0.21 mm now (JointDriveTest TestFootSinkUnderLoad)
 	def.contactHertz = FLT_MAX;
+	def.jointMassRatio = 0.0f;
 	def.contactDampingRatio = 10.0f;
 
 	// 400 meters per second, faster than the speed of sound

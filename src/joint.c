@@ -1778,3 +1778,26 @@ void b3DrawJoint( b3DebugDraw* draw, b3World* world, b3Joint* joint )
 		draw->DrawStringFcn( p, buffer, b3_colorAzure, draw->context );
 	}
 }
+
+void b3ConditionJointMass( const b3World* world, b3JointSim* base )
+{
+	const float ratio = world->jointMassRatio;
+	if ( ratio <= 1.0f || base->invMassA <= 0.0f || base->invMassB <= 0.0f )
+	{
+		return;
+	}
+
+	// the lighter body has the larger inverse mass: cap it at ratio x the heavier's; its inertia scaled the same
+	if ( base->invMassB > ratio * base->invMassA )
+	{
+		float s = ratio * base->invMassA / base->invMassB;
+		base->invMassB *= s;
+		base->invIB = b3MulSM( s, base->invIB );
+	}
+	else if ( base->invMassA > ratio * base->invMassB )
+	{
+		float s = ratio * base->invMassB / base->invMassA;
+		base->invMassA *= s;
+		base->invIA = b3MulSM( s, base->invIA );
+	}
+}

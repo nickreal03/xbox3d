@@ -1025,8 +1025,77 @@ static int TestBodyAABBTight( void )
 	return 0;
 }
 
+// joint mass conditioning (b3WorldDef::jointMassRatio, Unreal Chaos' MinParentMassRatio): a chain of 6 light links (0.2 kg) holding a
+// 60 kg weight, swinging, 4 sub-steps - the light links stretch under the heavy load; conditioning should cut the stretch
+static float HangingChainStretch( float ratio, int subSteps, float* maxStretchCm )
+{
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	worldDef.jointMassRatio = ratio;
+	b3WorldId worldId = b3CreateWorld( &worldDef );
+	b3BodyDef groundDef = b3DefaultBodyDef();
+	b3BodyId groundId = b3CreateBody( worldId, &groundDef );
+	const int n = 6;
+	const float link = 0.3f;
+	b3BodyId bodies[7];
+	b3JointId joints[7];
+	for ( int i = 0; i <= n; ++i )
+	{
+		const bool weight = i == n;
+		b3BodyDef def = b3DefaultBodyDef();
+		def.type = b3_dynamicBody;
+		def.position = (b3Pos){ link * ( i + 0.5f ), 3.0f, 0.0f };     // (horizontal: it swings down, the load peaks at the bottom)
+		bodies[i] = b3CreateBody( worldId, &def );
+		b3ShapeDef shapeDef = b3DefaultShapeDef();
+		b3BoxHull box = weight ? b3MakeBoxHull( 0.2f, 0.2f, 0.2f ) : b3MakeBoxHull( 0.5f * link, 0.02f, 0.02f );
+		b3CreateHullShape( bodies[i], &shapeDef, &box.base );
+		b3MassData md = b3Body_GetMassData( bodies[i] );
+		const float mass = weight ? 60.0f : 0.2f;
+		md.inertia = b3MulSM( mass / md.mass, md.inertia );
+		md.mass = mass;
+		b3Body_SetMassData( bodies[i], md );
+		b3SphericalJointDef jd = b3DefaultSphericalJointDef();
+		jd.base.bodyIdA = i == 0 ? groundId : bodies[i - 1];
+		jd.base.bodyIdB = bodies[i];
+		jd.base.localFrameA.p = i == 0 ? (b3Vec3){ 0.0f, 3.0f, 0.0f } : (b3Vec3){ 0.5f * link, 0.0f, 0.0f };
+		jd.base.localFrameB.p = (b3Vec3){ weight ? -0.2f : -0.5f * link, 0.0f, 0.0f };
+		joints[i] = b3CreateSphericalJoint( worldId, &jd );
+	}
+	float sum = 0.0f;
+	*maxStretchCm = 0.0f;
+	for ( int step = 0; step < 180; ++step )
+	{
+		b3World_Step( worldId, 1.0f / 60.0f, subSteps );
+		float st = 0.0f;
+		for ( int i = 0; i <= n; ++i )
+		{
+			st += 100.0f * b3Joint_GetLinearSeparation( joints[i] );
+		}
+		sum += st;
+		*maxStretchCm = b3MaxFloat( *maxStretchCm, st );
+	}
+	b3DestroyWorld( worldId );
+	return sum / 180.0f;
+}
+
+static int TestMassConditioning( void )
+{
+	const int subSteps[] = { 4, 8 };
+	for ( int s = 0; s < 2; ++s )
+	{
+		float max0, max1, max2;
+		const float off = HangingChainStretch( 0.0f, subSteps[s], &max0 );
+		const float r10 = HangingChainStretch( 10.0f, subSteps[s], &max1 );
+		const float r3 = HangingChainStretch( 3.0f, subSteps[s], &max2 );
+		printf( "    hanging chain (6 x 0.2 kg + 60 kg), %d sub-steps, summed joint stretch mean / max: off %.2f / %.2f cm, ratio 10 %.2f / %.2f cm, ratio 3 %.2f / %.2f cm\n",
+				subSteps[s], off, max0, r10, max1, r3, max2 );
+		ENSURE( r10 < 0.2f * off && max1 < 0.2f * max0 );     // (measured: 4 sub-steps 33.9 -> 1.6 cm mean, 112 -> 8.3 cm max)
+	}
+	return 0;
+}
+
 int JointDriveTest( void )
 {
+	RUN_SUBTEST( TestMassConditioning );
 	RUN_SUBTEST( TestBodyAABBTight );
 	RUN_SUBTEST( TestKickBox );
 	RUN_SUBTEST( TestStackStillStill );

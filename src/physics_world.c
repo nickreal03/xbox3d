@@ -335,6 +335,7 @@ b3WorldId b3CreateWorld( const b3WorldDef* def )
 	world->isotropicInertiaTolerance = b3ClampFloat( def->isotropicInertiaTolerance, 0.0f, 1.0f );
 	world->contactSpeed = def->contactSpeed;
 	world->contactHertz = def->contactHertz;
+	world->jointMassRatio = def->jointMassRatio;
 	world->contactDampingRatio = def->contactDampingRatio;
 	world->contactRecycleDistance = B3_CONTACT_RECYCLE_DISTANCE;
 
@@ -2158,6 +2159,18 @@ float b3World_GetHitEventThreshold( b3WorldId worldId )
 {
 	b3World* world = b3GetWorldFromId( worldId );
 	return world->hitEventThreshold;
+}
+
+void b3World_SetJointMassRatio( b3WorldId worldId, float ratio )
+{
+	b3World* world = b3GetWorldFromId( worldId );
+	B3_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	world->jointMassRatio = b3MaxFloat( ratio, 0.0f );
 }
 
 void b3World_SetContactTuning( b3WorldId worldId, float hertz, float dampingRatio, float contactSpeed )

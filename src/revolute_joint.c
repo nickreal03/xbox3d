@@ -333,6 +333,7 @@ void b3PrepareRevoluteJoint( b3JointSim* base, b3StepContext* context )
 	base->invMassB = bodySimB->invMass;
 	base->invIA = bodySimA->invInertiaWorld;
 	base->invIB = bodySimB->invInertiaWorld;
+	b3ConditionJointMass( world, base );
 
 	b3Matrix3 invInertiaSum = b3AddMM( base->invIA, base->invIB );
 	base->fixedRotation = b3Det( invInertiaSum ) < 1000.0f * FLT_MIN;

@@ -201,6 +201,9 @@ B3_API void b3World_Explode( b3WorldId worldId, const b3ExplosionDef* explosionD
 /// @note Advanced feature
 B3_API void b3World_SetContactTuning( b3WorldId worldId, float hertz, float dampingRatio, float contactSpeed );
 
+/// Joint mass conditioning (see b3WorldDef::jointMassRatio): 0 = off.
+B3_API void b3World_SetJointMassRatio( b3WorldId worldId, float ratio );
+
 /// Set the contact point recycling distance. Setting this to zero disables contact point recycling.
 /// Usually in meters.
 B3_API void b3World_SetContactRecycleDistance( b3WorldId worldId, float recycleDistance );

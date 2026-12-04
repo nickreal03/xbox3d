@@ -3,6 +3,11 @@
 
 #pragma once
 
+typedef struct b3World b3World;
+typedef struct b3JointSim b3JointSim;
+// mass conditioning (b3WorldDef::jointMassRatio): the lighter dynamic body of a joint solved as no lighter than heavier / ratio
+void b3ConditionJointMass( const b3World* world, b3JointSim* base );
+
 #include "math_internal.h"
 #include "solver.h"
 
