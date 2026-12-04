@@ -192,6 +192,8 @@ typedef struct b3RevoluteJoint
 	float springTargetSpeed; // xLION: the target angle's speed, rad/s (the damper pulls toward it)
 	float springFeedForward; // xLION: a constant torque about the axis, N m, solved in the spring's row (inside its cap)
 	float springTorqueSpeedSlope; // xLION: the cap drops by this many N m per rad/s of joint speed
+	float springMaxSpeed; // xLION (PhysX performance envelope, speed half): the spring drives the joint no faster than this, rad/s (0: no limit)
+	float springSpeedTorqueGradient; // xLION: ... less this (rad/s per N m) x the spring's torque
 	float motorSpeed;
 	float targetAngle;
 	float lowerAngle;
@@ -262,6 +264,8 @@ typedef struct b3SphericalJoint
 	b3Vec3 springTargetVelocity; // xLION: the target's relative angular velocity (B vs A) in joint frame A, rad/s
 	b3Vec3 springFeedForward;	 // xLION: a constant torque on B in joint frame A, N m, solved in the spring's row (inside its cap)
 	float springTorqueSpeedSlope; // xLION: the cap drops by this many N m per rad/s of joint speed
+	float springMaxSpeed; // xLION (PhysX performance envelope, speed half): the spring drives the joint no faster than this, rad/s (0: no limit)
+	float springSpeedTorqueGradient; // xLION: ... less this (rad/s per N m) x the spring's torque
 	bool hasSpringTargetVelocity;
 	bool hasSpringFeedForward;
 

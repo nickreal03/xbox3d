@@ -236,6 +236,14 @@ void b3SphericalJoint_SetSpringTorqueSpeedSlope( b3JointId jointId, float slope 
 	base->sphericalJoint.springTorqueSpeedSlope = slope;
 }
 
+void b3SphericalJoint_SetSpringSpeedLimit( b3JointId jointId, float maxSpeed, float speedTorqueGradient )
+{
+	B3_ASSERT( b3IsValidFloat( maxSpeed ) && maxSpeed >= 0.0f && b3IsValidFloat( speedTorqueGradient ) && speedTorqueGradient >= 0.0f );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
+	base->sphericalJoint.springMaxSpeed = maxSpeed;
+	base->sphericalJoint.springSpeedTorqueGradient = speedTorqueGradient;
+}
+
 float b3SphericalJoint_GetSpringInertia( b3JointId jointId )
 {
 	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_sphericalJoint );
@@ -776,6 +784,26 @@ void b3SolveSphericalJoint( b3JointSim* base, b3StepContext* context, bool useBi
 					newImpulse = b3MulSV( maxImpulse / length, newImpulse );
 				}
 				impulse = b3Sub( newImpulse, joint->springImpulse );
+			}
+			if ( joint->springMaxSpeed > 0.0f )
+			{
+				// xLION (PhysX performance envelope, speed half): past maxSpeed - gradient |torque| the spring withdraws its own push
+				// along the relative spin u (its accumulated impulse, warm start included) down to zero - it never brakes for the limit
+				// (approximate in a chain, as the hinge's)
+				b3Vec3 newImpulse = b3Add( joint->springImpulse, impulse );
+				b3Vec3 v = b3Add( cdot, b3MulMV( invInertiaSum, impulse ) );
+				float speed = b3Length( v );
+				float limit = b3MaxFloat( 0.0f, joint->springMaxSpeed - joint->springSpeedTorqueGradient * b3Length( newImpulse ) / context->h );
+				if ( speed > limit && speed > 0.0f )
+				{
+					b3Vec3 u = b3MulSV( 1.0f / speed, v );
+					float k = b3Dot( u, b3MulMV( invInertiaSum, u ) ), push = b3Dot( u, newImpulse );
+					float mass = k > 0.0f ? 1.0f / k : 0.0f;
+					if ( mass > 0.0f && push > 0.0f )
+					{
+						impulse = b3MulSub( impulse, b3MinFloat( ( speed - limit ) * mass, push ), u );
+					}
+				}
 			}
 			joint->springImpulse = b3Add( joint->springImpulse, impulse );
 

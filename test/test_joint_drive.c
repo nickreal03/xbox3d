@@ -301,6 +301,88 @@ static int TestSpringTorqueSpeedSlope( void )
 	return 0;
 }
 
+// Speed limit (PhysX performance envelope, speed half): a stiff knee spring snapping 1 rad, back and forth every 0.5 s. Unlimited it turns fast; limited to
+// vmax it never drives the knee past vmax and still arrives (no gravity: gravity may add speed, the limit only withdraws the spring's own push);
+// the gradient lowers the speed under load.
+static float KneeSnap( float maxSpeed, float gradient, float* reached )
+{
+	const float dt = 1.0f / 60.0f;
+	Leg leg = CreateLeg( 400.0f, true, false );
+	b3SphericalJoint_SetSpringSpeedLimit( leg.joints[1], maxSpeed, gradient );
+	float peak = 0.0f, err = 0.0f;
+	b3Quat rest = b3InvMulQuat( b3Body_GetRotation( leg.bodies[0] ), b3Body_GetRotation( leg.bodies[1] ) );
+	for ( int step = 1; step <= 120; ++step )
+	{
+		float sign = ( step / 30 ) % 2 ? 1.0f : -1.0f; // (every 0.5 s: before the bodies fall asleep - a target change does not wake them)
+		b3Quat target = b3MakeQuatFromAxisAngle( (b3Vec3){ 0.0f, 0.0f, 1.0f }, 0.5f * sign );
+		b3SphericalJoint_SetTargetRotation( leg.joints[1], target );
+		b3World_Step( leg.worldId, dt, 16 );
+		peak = b3MaxFloat( peak, b3Length( b3Sub( b3Body_GetAngularVelocity( leg.bodies[1] ), b3Body_GetAngularVelocity( leg.bodies[0] ) ) ) );
+		if ( step % 30 == 29 )
+		{
+			b3Quat rel = b3InvMulQuat( b3Body_GetRotation( leg.bodies[0] ), b3Body_GetRotation( leg.bodies[1] ) );
+			err = b3MaxFloat( err, b3GetQuatAngle( b3InvMulQuat( b3MulQuat( rest, target ), rel ) ) * RAD_TO_DEG );
+		}
+	}
+	b3DestroyWorld( leg.worldId );
+	*reached = err;
+	return peak;
+}
+
+// The same on a hinge: a box on a revolute joint to the ground (no gravity), the spring snapping 1 rad every 0.5 s
+static float HingeSnap( float maxSpeed )
+{
+	b3WorldDef worldDef = b3DefaultWorldDef();
+	worldDef.gravity = (b3Vec3){ 0.0f, 0.0f, 0.0f };
+	b3WorldId worldId = b3CreateWorld( &worldDef );
+	b3BodyDef groundDef = b3DefaultBodyDef();
+	b3BodyId groundId = b3CreateBody( worldId, &groundDef );
+	b3BodyDef bodyDef = b3DefaultBodyDef();
+	bodyDef.type = b3_dynamicBody;
+	bodyDef.position = (b3Pos){ 0.25f, 1.0f, 0.0f };
+	b3BodyId bodyId = b3CreateBody( worldId, &bodyDef );
+	b3ShapeDef shapeDef = b3DefaultShapeDef();
+	b3BoxHull box = b3MakeBoxHull( 0.25f, 0.05f, 0.05f );
+	b3CreateHullShape( bodyId, &shapeDef, &box.base );
+	b3RevoluteJointDef def = b3DefaultRevoluteJointDef();
+	def.base.bodyIdA = groundId;
+	def.base.bodyIdB = bodyId;
+	def.base.localFrameA.p = (b3Vec3){ 0.0f, 1.0f, 0.0f };
+	def.base.localFrameB.p = (b3Vec3){ -0.25f, 0.0f, 0.0f };
+	def.enableSpring = true;
+	def.hertz = 20.0f;
+	def.dampingRatio = 1.0f;
+	b3JointId jointId = b3CreateRevoluteJoint( worldId, &def );
+	b3RevoluteJoint_SetSpringInertia( jointId, b3Body_GetMassData( bodyId ).inertia.cz.z + b3Body_GetMass( bodyId ) * 0.25f * 0.25f ); // (about the pivot)
+	b3RevoluteJoint_SetSpringSpeedLimit( jointId, maxSpeed, 0.0f );
+	float peak = 0.0f;
+	for ( int step = 1; step <= 120; ++step )
+	{
+		b3RevoluteJoint_SetTargetAngle( jointId, ( step / 30 ) % 2 ? 0.5f : -0.5f );
+		b3World_Step( worldId, 1.0f / 60.0f, 16 );
+		peak = b3MaxFloat( peak, b3Length( b3Body_GetAngularVelocity( bodyId ) ) );
+	}
+	b3DestroyWorld( worldId );
+	return peak;
+}
+
+static int TestSpringSpeedLimit( void )
+{
+	float e0, e1, e2;
+	float free = KneeSnap( 0.0f, 0.0f, &e0 ), limited = KneeSnap( 4.0f, 0.0f, &e1 ), loaded = KneeSnap( 4.0f, 0.001f, &e2 );
+	printf( "    speed limit: knee snap peak %.1f rad/s free, %.2f at vmax 4, %.2f with gradient 0.001; error at the end of each snap %.1f / %.1f / %.1f deg\n",
+			free, limited, loaded, e0, e1, e2 );
+	ENSURE( free > 8.0f );
+	ENSURE( limited < 4.0f * 1.2f ); // (the hip's own spring answers the knee's reaction: the relative spin is not the knee's alone)
+	ENSURE( loaded < limited );
+	ENSURE( e1 < 3.0f );
+	float hingeFree = HingeSnap( 0.0f ), hingeLimited = HingeSnap( 3.0f );
+	printf( "    speed limit, hinge: peak %.1f rad/s free, %.2f at vmax 3%c", hingeFree, hingeLimited, 10 );
+	ENSURE( hingeFree > 6.0f );
+	ENSURE( hingeLimited < 3.0f * 1.2f ); // (the point rows share the change with the lever)
+	return 0;
+}
+
 // Supported mode: the hip is kinematic and moves like a walking pelvis (1.3 m/s forward, 4 cm bob at 2 Hz, 0.3 rad pitch at 1 Hz), every
 // target the straight leg at rest relative to the hip. Inertial loads are small next to K: the joints must stay within a degree.
 static int TestKinematicHipFollow( void )
@@ -1101,5 +1183,6 @@ int JointDriveTest( void )
 	RUN_SUBTEST( TestSpringTargetVelocity );
 	RUN_SUBTEST( TestSpringFeedForward );
 	RUN_SUBTEST( TestSpringTorqueSpeedSlope );
+	RUN_SUBTEST( TestSpringSpeedLimit );
 	return 0;
 }

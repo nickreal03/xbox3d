@@ -198,6 +198,14 @@ void b3RevoluteJoint_SetSpringTorqueSpeedSlope( b3JointId jointId, float slope )
 	base->revoluteJoint.springTorqueSpeedSlope = slope;
 }
 
+void b3RevoluteJoint_SetSpringSpeedLimit( b3JointId jointId, float maxSpeed, float speedTorqueGradient )
+{
+	B3_ASSERT( b3IsValidFloat( maxSpeed ) && maxSpeed >= 0.0f && b3IsValidFloat( speedTorqueGradient ) && speedTorqueGradient >= 0.0f );
+	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
+	base->revoluteJoint.springMaxSpeed = maxSpeed;
+	base->revoluteJoint.springSpeedTorqueGradient = speedTorqueGradient;
+}
+
 float b3RevoluteJoint_GetSpringInertia( b3JointId jointId )
 {
 	b3JointSim* base = b3GetJointSimCheckType( jointId, b3_revoluteJoint );
@@ -523,6 +531,21 @@ void b3SolveRevoluteJoint( b3JointSim* base, b3StepContext* context, bool useBia
 				float maxImpulse = maxTorque * context->h;
 				float newImpulse = b3ClampFloat( joint->springImpulse + deltaImpulse, -maxImpulse, maxImpulse );
 				deltaImpulse = newImpulse - joint->springImpulse;
+			}
+			if ( joint->springMaxSpeed > 0.0f && k > 0.0f )
+			{
+				// xLION (PhysX performance envelope, speed half): past maxSpeed - gradient |torque| the spring withdraws its own push
+				// along the motion (its accumulated impulse, warm start included) down to zero - it never brakes for the limit
+				// (approximate in a chain: the point rows share the change with the lever, so the joint ends up to ~15 % over - the unit
+				//  test's bound; the spring inertia gave worse, both ways)
+				float mass = 1.0f / k;
+				float newImpulse = joint->springImpulse + deltaImpulse, newCdot = axialCdot + deltaImpulse / mass;
+				float limit = b3MaxFloat( 0.0f, joint->springMaxSpeed - joint->springSpeedTorqueGradient * b3AbsFloat( newImpulse ) / context->h );
+				float sign = newCdot >= 0.0f ? 1.0f : -1.0f, excess = b3AbsFloat( newCdot ) - limit, push = sign * newImpulse;
+				if ( excess > 0.0f && push > 0.0f )
+				{
+					deltaImpulse -= sign * b3MinFloat( excess * mass, push );
+				}
 			}
 			joint->springImpulse += deltaImpulse;
 
