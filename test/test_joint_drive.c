@@ -742,10 +742,8 @@ static float FootSinkMm( float load, int subSteps, int tuning )
 	b3WorldId worldId = b3CreateWorld( &worldDef );
 	float rate = 60.0f * subSteps;
 	MAYBE_UNUSED( rate );
-	if ( tuning == 1 )
-	{
-		b3World_SetContactTuning( worldId, 30.0f, worldDef.contactDampingRatio, worldDef.contactSpeed );
-	}
+	// (tuning 0: the stiff tuning - FLT_MAX, the sub-step's caps; it was the default 2026-12-03..04, reverted: set here explicitly)
+	b3World_SetContactTuning( worldId, tuning == 1 ? 30.0f : FLT_MAX, worldDef.contactDampingRatio, worldDef.contactSpeed );
 	b3BodyDef floorDef = b3DefaultBodyDef();
 	floorDef.position = (b3Pos){ 0.0f, -0.5f, 0.0f };
 	b3BodyId floorId = b3CreateBody( worldId, &floorDef );
@@ -779,10 +777,7 @@ static float FootSinkMm( float load, int subSteps, int tuning )
 	weld.base.localFrameB.p = (b3Vec3){ 0.0f, -0.17f, 0.0f };
 	weld.base.collideConnected = false;
 	b3JointId weldId = b3CreateWeldJoint( worldId, &weld );
-	if ( tuning == 1 )
-	{
-		b3Joint_SetConstraintTuning( weldId, 60.0f, 2.0f );
-	}
+	b3Joint_SetConstraintTuning( weldId, tuning == 1 ? 60.0f : FLT_MAX, 2.0f );
 
 	for ( int step = 0; step < 120; ++step )
 	{
@@ -799,10 +794,7 @@ static void Stack( int subSteps, bool old, float* driftMm, float* maxSpeed )
 {
 	b3WorldDef worldDef = b3DefaultWorldDef();
 	b3WorldId worldId = b3CreateWorld( &worldDef );
-	if ( old )
-	{
-		b3World_SetContactTuning( worldId, 30.0f, worldDef.contactDampingRatio, worldDef.contactSpeed );
-	}
+	b3World_SetContactTuning( worldId, old ? 30.0f : FLT_MAX, worldDef.contactDampingRatio, worldDef.contactSpeed );     // (the stiff one explicit: no longer the default)
 	b3BodyDef floorDef = b3DefaultBodyDef();
 	floorDef.position = (b3Pos){ 0.0f, -0.5f, 0.0f };
 	b3BodyId floorId = b3CreateBody( worldId, &floorDef );

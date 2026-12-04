@@ -21,10 +21,10 @@ b3WorldDef b3DefaultWorldDef( void )
 	def.restitutionIterations = 2;
 	def.enableRestitutionPropagation = false;
 	def.contactSpeed = 3.0f * lengthUnits;
-	// xLION: as stiff as the sub-step allows (the solver caps contacts at 1/8 of the sub-step rate: 30 Hz at 4 x 60 Hz, as before;
-	// 120 Hz at 16): Box3D's soft contact is a spring against the contact's own mass, so a light foot under a heavy body sank
-	// load / (m_foot w^2) - 3.4 mm at 31:1 with 16 sub-steps at the old 30 Hz, 0.21 mm now (JointDriveTest TestFootSinkUnderLoad)
-	def.contactHertz = FLT_MAX;
+	// Box3D's 30 Hz (xLION tried FLT_MAX = the sub-step cap, fb61612: a stiff foot sank less, but the Lilly ragdoll's hips tracked 3x
+	// worse and its joints stretched 2-5x on the flat and steps lanes, 2026-12-04 - reverted; stiff contacts are a per-world choice:
+	// b3World_SetContactTuning( world, FLT_MAX, ... ))
+	def.contactHertz = 30.0f;
 	def.jointMassRatio = 0.0f;
 	def.contactDampingRatio = 10.0f;
 
